@@ -246,7 +246,7 @@ let selected = -1 // the index of the main selected part (the last one chosen), 
 const selObjs = new Set() // everything that is selected (meshes), kept by object so it survives a rebuild of the part list
 let selPrimary = null
 let partCard = null
-const selFrame = createSelectionBox(helpers)
+const selFrame = createSelectionBox(helpers, getComputedStyle(document.documentElement).getPropertyValue('--plugin').trim())
 let loadSeq = 0
 let firstFrame = true // the camera is fitted once; reloads of a changed file keep the view
 let lastLoadMs = 0
@@ -1426,7 +1426,7 @@ function selectionBoxOf(objs) {
 }
 const selectionBox3 = () => selectionBoxOf([...selObjs])
 function refreshSelectionFrame() {
-  selFrame.set(selObjs.size ? selectionBox3() : null) // a dashed blue box around everything selected
+  selFrame.set(selObjs.size ? selectionBox3() : null) // a dashed box in the viewer accent around everything selected
 }
 
 // A click in the view picks a part (a drag is an orbit, not a pick).
