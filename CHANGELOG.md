@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.37.1
+
+- Keep the file chooser reachable in short windows and carry the plugin accent through focus and selection.
+- Refresh the English catalog and guide screenshots with examples of part inspection, sectioning, and export.
+
 ## 0.37.0
 
 - **UX v3, round 5 (stage E1b): the view as a card with a border** (the same as in the STEP viewer 0.35.0). From 700 px the view stands as a card: a 1 px border, the card rounding (twice the control rounding) and a gap of 8 px to the toolbar, the status bar and the columns. It costs the view 16 px of width (measured at 1400 px: 839 px, with the columns of 252 and 292 px and 1 px of the resizer). The cube, the scale bar, measuring, the section and the part tree work as before. Under 700 px the view runs to the window's edge. The line of the resizer lies in the gap now: it shows under the pointer and with the focus; with one side column (700 to 1199 px) the panel has its own edge line.
