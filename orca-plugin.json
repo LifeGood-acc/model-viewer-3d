@@ -19,10 +19,10 @@
       "theme": "light"
     },
     {
-      "path": "docs/images/look-menu.png",
-      "alt": "The Appearance menu: four ways to color the surface (Original, Gray, Color per part, X-ray) with a sentence each, floor grid, axes and Advanced",
-      "caption": "Appearance: colors, the rest one level down",
-      "theme": "light"
+      "path": "docs/images/section-inspection.png",
+      "alt": "A GLB table scene cut along X, with five parts listed and the section position slider open",
+      "caption": "Inspect a cross-section of a GLB scene",
+      "theme": "dark"
     },
     {
       "path": "docs/images/studio-menu.png",

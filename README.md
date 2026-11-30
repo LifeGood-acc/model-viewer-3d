@@ -120,6 +120,10 @@ Measured with synthetic test files (`dev/make_big.mjs`, `dev/measure-compress.mj
 
 ## Looking closer (0.7.0)
 
+![A GLB table scene cut along X, with five parts listed and the section position slider open](docs/images/section-inspection.png)
+
+Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect the model at different depths. **Flip side** shows the opposite half.
+
 - **Shading**: original, solid gray, normals, **X-ray** (see-through), **matcap**, **flat** (facets) and **vertex colors**. Opacity, section and backfaces work with all of them.
 - **Measure** has four ways (the *Measure* button or `M`): distance between two points, **angle** at the second of three points, **circle diameter** from three points on the rim of a round hole or disc, and **edge length** (click near an edge). Results are in the file's own axes and unit.
 - **Measure+** (0.24.0 / STEP 0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved pictures, and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.
