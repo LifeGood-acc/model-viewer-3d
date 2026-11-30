@@ -181,7 +181,7 @@ span.tw { display: inline-block; cursor: default; }
 .msg.hide { display: none; }
 .chip { position: absolute; left: 8px; bottom: 8px; z-index: 4; max-width: calc(100% - 16px); padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--card) 94%, transparent); line-height: 1.4; user-select: text; overflow-wrap: anywhere; }
 .chip.hint { color: var(--muted); }
-.drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: safe center; justify-content: center; padding: 16px; overflow: auto; background: color-mix(in srgb, var(--bg) 70%, transparent); }
 body:not(.has-model) .drop { background: var(--bg); } /* nothing to see behind it: the empty view has the colour of the theme, not of a stored scene background */
 .drop-card { max-width: 440px; width: 100%; padding: 20px 20px 16px; text-align: center; border: 2px dashed var(--border); border-radius: calc(var(--radius) * 2); background: var(--card); }
 .drop.over .drop-card { border-color: var(--on); background: color-mix(in srgb, var(--on) 12%, var(--card)); }
