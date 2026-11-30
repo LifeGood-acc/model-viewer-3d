@@ -1,5 +1,7 @@
 # 3D Model Viewer for Orca
 
+<img src="assets/icon.png" width="96" height="96" alt="3D Model Viewer logo, a white cube outline on a blue tile">
+
 Open a 3D model in Orca's editor tab and look at it: orbit, zoom, pan, surface or mesh, textures, and per-part colors and
 visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
