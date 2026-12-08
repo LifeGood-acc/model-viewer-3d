@@ -39,7 +39,7 @@ function findPlaywrightChromium() {
 const browser = findPlaywrightChromium()
 if (!browser) {
   console.error('dev/e2e-compare.mjs: Playwright Chromium was not found (looked in PLAYWRIGHT_BROWSERS_PATH and the ms-playwright folders of the user cache).')
-  console.error('This script starts only Playwright Chromium: not Google Chrome, no other browser, no automatic install. Install it yourself (npx playwright install chromium) and run the script again.')
+  console.error('This script starts only Playwright Chromium: no other browser, not even an installed one, no automatic install. Install it yourself (npx playwright install chromium) and run the script again.')
   process.exit(1)
 }
 
