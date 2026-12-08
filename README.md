@@ -7,6 +7,10 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
 ![Parts of a scene listed, colored and shown or hidden one by one](docs/images/parts-light.png)
 
+## 3D-Modelle ansehen
+
+Öffne eine unterstützte 3D-Datei in Orca, um sie zu drehen, zu vergrößern und zu vermessen. Bei Modellen mit mehreren Teilen kannst du einzelne Teile auswählen, einfärben oder ausblenden. Oberflächen, Drahtgitter, Texturen und Schnitte helfen dir, das Modell genauer zu prüfen. Exportiere bei Bedarf ein Bild oder eine 3D-Kopie. Die Originaldatei bleibt unverändert. Das Plugin arbeitet offline und benötigt keine Berechtigungen.
+
 ## Formats
 
 | Format | Extensions | Notes |
