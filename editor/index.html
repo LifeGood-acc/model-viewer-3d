@@ -46,6 +46,7 @@
     <button id="b-shot" data-needs-model data-prio="13" data-i18n="save_image" data-i18n-title="tip_save_image">Save image</button>
   </div>
   <span id="bar-spacer"></span>
+  <button id="b-compare" data-needs-model data-prio="14" data-i18n="compare" data-i18n-title="tip_compare" aria-pressed="false">Compare</button>
   <span id="more-wrap" hidden>
     <button id="b-more" data-i18n="more" data-i18n-title="more_tip" aria-controls="more-menu" aria-expanded="false">More ▾</button>
     <div id="more-menu" hidden></div>
@@ -55,6 +56,17 @@
 <div id="main">
   <div id="stage">
     <canvas id="gl"></canvas>
+    <canvas id="gl-b" hidden tabindex="0" role="img" data-i18n-aria="cmp_canvas_label"></canvas>
+    <div id="cmp" class="cmp" hidden>
+      <div class="cmp-heads"><div id="cmp-a" class="cmp-head"></div><div id="cmp-b" class="cmp-head"></div></div>
+      <div id="cmp-units" class="cmp-units" role="status" hidden></div>
+      <div id="cmp-status" class="cmp-status" role="status" hidden></div>
+      <div class="cmp-tools">
+        <label><input id="cmp-link" type="checkbox" checked> <span data-i18n="cmp_link">Link cameras</span></label>
+        <button id="cmp-open" data-i18n="cmp_choose_b">Choose B…</button>
+        <button id="cmp-close-b" hidden data-i18n="cmp_close_b">Close B</button>
+      </div>
+    </div>
     <div id="msg" class="msg" role="status"><div id="msg-text">Waiting for the file …</div><button id="b-load-cancel" hidden data-i18n="cancel">Cancel</button></div>
     
     <div id="drop" class="drop" role="dialog" aria-labelledby="drop-title" hidden>
@@ -338,6 +350,7 @@
 </div>
 <input id="file-input" type="file" multiple hidden>
 <input id="folder-input" type="file" webkitdirectory hidden>
+<input id="file-input-b" type="file" hidden>
 <script type="module" src="./viewer.js"></script>
 </body>
 </html>

@@ -34,6 +34,7 @@ import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
+import { createCompareView, createPoseLink, planCompare, unionFit, unitCompare } from './compare.js'
 import { readPackage } from './threemf.js'
 import { dropBadTriangles, fbxSettings, fbxUnitName, parseXyz, plyAsciiShortfall, zipNames } from './formats.js'
 import { parseGcode } from './gcode.js'
@@ -139,6 +140,13 @@ canvas.setAttribute('role', 'img')
 canvas.setAttribute('aria-label', t('canvas_label'))
 controls.listenToKeyEvents(canvas) // arrow keys pan when the view has focus
 
+// A/B comparison (compare.js): B is a second view with its own scene next to this one. Nothing of it exists until the person turns it on
+// (no second renderer, no second WebGL context), so the single view is what it always was.
+const cmpView = createCompareView({ THREE, OrbitControls, canvas: $('gl-b'), disposeObject, niceStep, source: () => scene, onChange: () => cmpLink.fromB() && requestRender() })
+const cmp = { linked: true, seq: 0 } // linked: both cameras move together; seq: a result of an older B load is dropped
+const cmpLink = createPoseLink({ camera, controls }, { get camera() { return cmpView.camera }, get controls() { return cmpView.controls } }, () => cmp.linked && cmpView.active && cmpView.hasModel)
+let bDecoding = null // a promise while B is being decoded: A's load waits for it (decoding shares the viewer's unit and notes variables)
+
 const spinRoot = new THREE.Group() // the studio's turntable turns this (it holds the model's root)
 spinRoot.name = 'spin'
 scene.add(spinRoot)
@@ -152,7 +160,7 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame() }) // test tooling only
 
 // Heavy models are drawn at a lower resolution while the camera moves.
 const basePixelRatio = Math.min(window.devicePixelRatio || 1, 2)
@@ -176,6 +184,7 @@ function requestRender() {
   requestAnimationFrame(() => {
     wantRender = false
     renderer.render(scene, camera)
+    if (cmpView.active) cmpView.render(scene) // B shows A's background
     viewFrame()
   })
 }
@@ -184,7 +193,10 @@ function viewFrame() {
   if (!chrome || !(model || isSplat)) return
   chrome.view.frame({ matrix: camera.matrixWorld.elements, distance: camera.position.distanceTo(controls.target), fov: camera.fov, viewH, fit: fitDistance(diag / 2, camera.fov, camera.aspect), grid: { on: !!gridObj && state.grid, step: gridStep } })
 }
-controls.addEventListener('change', requestRender)
+controls.addEventListener('change', () => {
+  requestRender()
+  cmpLink.fromA()
+})
 
 // The view is the #stage element: its size follows the window, the side panel and the toolbar (layout in shared/shell.js).
 let viewH = 1 // the height of the view in pixels (read when the view changes size, not at every frame)
@@ -193,9 +205,11 @@ function resize() {
   const w = Math.max(1, s.clientWidth)
   const h = Math.max(1, s.clientHeight)
   viewH = h
-  renderer.setSize(w, h, false)
-  camera.aspect = w / h
+  const wa = cmpView.active ? Math.max(1, Math.floor(w / 2)) : w // side by side: A takes the left half, B the rest
+  renderer.setSize(wa, h, false)
+  camera.aspect = wa / h
   camera.updateProjectionMatrix()
+  if (cmpView.active) cmpView.resize(w - wa, h)
   requestRender()
 }
 // Controls that need a model are disabled (not hidden) until one is shown, so the toolbar does not jump when a file loads.
@@ -222,6 +236,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 })
 // Free GPU memory when the tab closes or the editor is replaced.
 window.addEventListener('pagehide', () => {
+  endCompare()
   if (studioUi) studioUi.studio.dispose()
   disposeModel()
   renderer.dispose()
@@ -343,6 +358,7 @@ function disposeModel() {
 }
 
 function fail(text, notice = false) {
+  endCompare() // nothing to compare with
   disposeModel()
   setHasModel(false)
   setMsg(text, true)
@@ -837,6 +853,7 @@ function reject(text, snap) {
 let curExt = '' // the type of the file shown
 let gcodeLayers = 0 // the number of layers of the G-code file shown
 async function load(type, buf, seq, text, nb) {
+  if (bDecoding) await bDecoding // B is being decoded with the same variables (unit, notes): one file at a time
   curExt = type
   gcodeLayers = 0 // the layers of the file before are of no use
   state.clip.axis = ''
@@ -956,6 +973,7 @@ function finishLoad(obj, type, t0, info, snap) {
     resetView()
     firstFrame = false
   }
+  if (cmpView.active) compareAfterA(!prevView) // B stands next to the new A
   lastLoadMs = performance.now() - docStart
   heavy = parts.reduce((a, p) => a + (p.kind === 'points' ? p.verts / 4 : p.tris), 0) > 500_000
   applyMaterials() // a reload keeps "Color by part", shading and the section
@@ -1047,6 +1065,7 @@ function buildHelpers() {
   camera.updateProjectionMatrix()
   controls.maxDistance = far * 0.8
   controls.minDistance = diag / 2000
+  if (cmpView.active) compareDepth()
   if (studioUi) studioUi.refresh() // floor level, lights and shadows follow the model
 }
 
@@ -1060,6 +1079,7 @@ function applyHelperFlags() {
   $('b-grid').setAttribute('aria-pressed', String(state.grid))
   $('b-axes').setAttribute('aria-pressed', String(state.axes))
   $('b-box').setAttribute('aria-pressed', String(state.box))
+  if (cmpView.active) cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark })
 }
 
 /** "Default" in the Appearance menu: the looks and helpers go back to the standard values (not the view, not the studio, not the section). */
@@ -1945,10 +1965,14 @@ $('b-shot').onclick = async () => {
 function applyPreset(name) {
   if (!model) return
   // every view fits the whole model (distance from the size, target in the middle), so it works from wherever the camera is
-  const d = fitDistance(diag / 2, camera.fov, camera.aspect) * presetScale(name)
-  camera.position.copy(center).addScaledVector(new THREE.Vector3(...presetDirection(name)), d)
-  controls.target.copy(center)
+  // side by side the view fits A and B together (the same camera for both), else A alone
+  const both = cmpView.active && cmpView.hasModel ? unionFit([boundsBox, cmpView.box]) : null
+  const c = both ? new THREE.Vector3(...both.center) : center
+  const d = fitDistance(both ? both.radius : diag / 2, camera.fov, camera.aspect) * presetScale(name)
+  camera.position.copy(c).addScaledVector(new THREE.Vector3(...presetDirection(name)), d)
+  controls.target.copy(c)
   controls.update()
+  if (both) cmpLink.force() // a view preset is for both views, linked or not
   requestRender()
 }
 /** The cube's edges and corners: the same fit as a preset view, looking from the given direction (a vector from the model towards the camera). */
@@ -2242,6 +2266,7 @@ function hasUnexportedChanges() {
 }
 async function closeModel() {
   loadSeq++ // a file that is still being read is dropped
+  endCompare() // closing the file closes the comparison and gives B back
   pendingFile = null // and a "load anyway?" question is void
   pendingList = []
   if (studioUi) studioUi.studio.spin.stop()
@@ -2571,6 +2596,15 @@ window.addEventListener('drop', (e) => {
   e.preventDefault()
   dragDepth = 0
   $('drop').classList.remove('over')
+  if (cmpView.active && model) {
+    // side by side: a file dropped on the right half is B, on the left half it replaces A as always
+    const r = $('stage').getBoundingClientRect()
+    if (e.clientX >= r.left + r.width / 2) {
+      dragEnded()
+      openCompareFile(Array.from(e.dataTransfer.files))
+      return
+    }
+  }
   // the entries of a dropped folder are only available while this event runs
   const files = Array.from(e.dataTransfer.files)
   const entries = Array.from(e.dataTransfer.items || []).map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean)
@@ -2614,6 +2648,185 @@ $('b-gate-cancel').onclick = () => {
   pendingList = []
   if (model) hideStart()
   else showStart()
+}
+
+// ---------- A/B comparison (stage 1: two views side by side, B in memory only) ----------
+// B is never written to the session store (the kept copy stays A's alone), and nothing of B is scaled: a unit that differs is only marked.
+const cmpStatus = (text) => {
+  $('cmp-status').textContent = text || ''
+  $('cmp-status').hidden = !text
+}
+const cmpSizeText = (size, u) => `${fmtLen(size[0])} × ${fmtLen(size[1])} × ${fmtLen(size[2])} ${u}`
+function updateCompareHeads() {
+  const b = cmpView.info()
+  const aHas = !!model
+  const a = aHas ? { name: currentName || t('cmp_unnamed'), type: fileInfo.type, size: [fileSize.x, fileSize.y, fileSize.z], unit } : null
+  $('cmp-a').textContent = a ? t('cmp_head', { side: 'A', name: a.name, type: String(a.type).toUpperCase(), size: cmpSizeText(a.size, a.unit.short) }) : t('cmp_a_empty')
+  $('cmp-b').textContent = b ? t('cmp_head', { side: 'B', name: b.name || t('cmp_unnamed'), type: String(b.type).toUpperCase(), size: cmpSizeText(b.size, b.unit.short) }) : t('cmp_b_empty')
+  const u = aHas && b ? unitCompare(unit, b.unit) : null
+  const note = $('cmp-units')
+  note.hidden = !u || !(u.differ || u.assumed)
+  note.textContent = u ? (u.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : u.assumed ? t('cmp_units_assumed', { u: u.a }) : '') : ''
+  for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && u.differ)
+  $('cmp-close-b').hidden = !b
+  $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
+}
+// near and far for both cameras: the one range that holds both models (a tiny part next to a big one)
+function compareDepth() {
+  const b = cmpView.info()
+  const bd = b ? Math.max(Math.hypot(...b.size), 1e-6) : 0
+  const ad = model ? diag : 0
+  const near = Math.min(ad ? ad / 4000 : Infinity, bd ? bd / 4000 : Infinity)
+  const far = Math.max(ad * 40, bd * 40)
+  if (!Number.isFinite(near) || !(far > 0)) return
+  camera.near = Math.max(near, 1e-6)
+  camera.far = far
+  camera.updateProjectionMatrix()
+  controls.maxDistance = far * 0.8
+  controls.minDistance = near * 2
+  cmpView.setDepth(Math.max(near, 1e-6), far)
+}
+// A's own range again, when the comparison ends (as buildHelpers sets it)
+function restoreDepthA() {
+  if (!model) return
+  camera.near = Math.max(diag / 4000, 1e-6)
+  camera.far = diag * 40
+  camera.updateProjectionMatrix()
+  controls.maxDistance = camera.far * 0.8
+  controls.minDistance = diag / 2000
+}
+function compareAfterA(refit) {
+  if (cmpView.hasModel) cmpView.place(boundsBox)
+  cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
+  compareDepth()
+  updateCompareHeads()
+  if (refit && cmpView.hasModel) resetView()
+}
+function startCompare() {
+  if (!model || cmpView.active) return
+  cmpView.open()
+  $('stage').classList.add('cmp-on')
+  $('cmp').hidden = false
+  $('b-compare').setAttribute('aria-pressed', 'true')
+  cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
+  resize()
+  compareDepth()
+  updateCompareHeads()
+  $('file-input-b').click() // the second file is chosen at once; Cancel leaves an empty B that says how to fill it
+}
+// Gives B back (its geometry, materials, textures, the second renderer and its WebGL context) and takes the page back to the single view.
+function endCompare() {
+  cmp.seq++ // a B that is still being read or decoded is dropped
+  if (!cmpView.active) return
+  cmpView.end()
+  $('stage').classList.remove('cmp-on')
+  $('cmp').hidden = true
+  cmpStatus('')
+  $('b-compare').setAttribute('aria-pressed', 'false')
+  restoreDepthA()
+  resize()
+}
+function compareErrorText(e, type, size) {
+  let why = e && e.message ? String(e.message).slice(0, 300) : String(e)
+  if (e && e.plain) return why
+  console.error(`${PLUGIN_NAME}: ${type} ${why}`) // the raw message stays in the log
+  if (/allocation failed|out of memory/i.test(why) || (e instanceof RangeError && /array length|buffer length/i.test(why) && size > 5e7)) why = t('why_memory')
+  else if (e instanceof TypeError) why = t('why_damaged')
+  else if (/DRACO/i.test(why)) why = t('glb_draco', { why })
+  return `${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`
+}
+async function openCompareFile(fileList) {
+  if (!model || !cmpView.active) return
+  const picked = pickFile(Array.from(fileList || []), SUPPORTED_EXT)
+  if (!picked.file) return flash(picked.unsupported.length ? t('unsupported_file', { ext: extOf(picked.unsupported[0]) || '?', list: FORMAT_LIST }) : t('drop_nothing'))
+  const file = picked.file
+  const type = extOf(file.name)
+  if (type === 'usdz') return flash(t('cmp_usdz'))
+  if (bDecoding || document.documentElement.dataset.state === 'loading') return flash(t('cmp_busy')) // one file at a time
+  // the same limits as for any file, applied to B alone and to A and B together (both are in memory)
+  const plan = planCompare({ aBytes: fileInfo.bytes, bBytes: file.size, limits: { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, approved: false })
+  if (plan.action === 'toobig') return flash(t('too_big', { size: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
+  if (plan.action === 'toobig_sum') return flash(t('cmp_too_big_sum', { a: fmtMB(fileInfo.bytes), b: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
+  if (plan.action === 'gate') {
+    const ok = await askConfirm({ title: t('cmp_gate_title'), text: t('cmp_gate_text', { size: fmtMB(plan.total) }), confirmLabel: t('load_anyway'), cancelLabel: t('cancel') })
+    if (!ok || !model || !cmpView.active) return
+  }
+  const seq = ++cmp.seq
+  let done
+  bDecoding = new Promise((r) => (done = r))
+  const saved = { unit, fileNotes, gcodeLayers }
+  try {
+    cmpStatus(t('loading', { type: type.toUpperCase(), size: fmtMB(file.size) }))
+    await nextFrame()
+    const buf = await readFile(file, (f) => seq === cmp.seq && cmpStatus(t('loading', { type: type.toUpperCase(), size: `${fmtMB(file.size)} ${Math.floor(f * 100)} %` })), { cancel: null }, () => seq !== cmp.seq)
+    if (seq !== cmp.seq) return // A was closed or B was replaced meanwhile
+    cmpView.release() // the file B before goes first: it is not in memory while the new one is decoded
+    updateCompareHeads()
+    fileNotes = []
+    unit = unitFor(type)
+    let obj
+    let bUnit
+    try {
+      obj = await decodeBuffer(type, buf, undefined, { files: new Map(), dir: '', used: 0 }, loadSeq)
+      bUnit = obj.userData.fileUnit || unit
+    } finally {
+      unit = saved.unit
+      fileNotes = saved.fileNotes
+      gcodeLayers = saved.gcodeLayers
+    }
+    if (seq !== cmp.seq || !cmpView.active || !model) return disposeObject(obj)
+    const sm = obj.userData && obj.userData.splat
+    if (sm) {
+      // the splat renderer is for A; B shows the points of such a file
+      if (sm.mesh && typeof sm.mesh.dispose === 'function') sm.mesh.dispose()
+      obj.userData.splat = null
+    }
+    const probe = collectParts(obj)
+    if (!probe.length) {
+      disposeObject(obj)
+      throw plain(t('no_geometry'))
+    }
+    const up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
+    try {
+      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: summarizeParts(probe).tris }, boundsBox)
+    } catch (e) {
+      disposeObject(obj)
+      throw plain(t(e && e.message === 'no_geometry' ? 'no_geometry' : 'bad_coords'))
+    }
+    cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
+    compareDepth()
+    updateCompareHeads()
+    resetView() // both views show both models, from the corner
+    cmpStatus('')
+  } catch (e) {
+    if (seq !== cmp.seq) return
+    const why = compareErrorText(e, type, file.size)
+    cmpStatus('')
+    updateCompareHeads()
+    if (why) flash(why)
+  } finally {
+    bDecoding = null
+    done()
+  }
+}
+$('b-compare').onclick = () => (cmpView.active ? endCompare() : startCompare())
+$('cmp-open').onclick = () => $('file-input-b').click()
+$('cmp-close-b').onclick = () => {
+  cmp.seq++
+  cmpView.release()
+  cmpStatus('')
+  updateCompareHeads()
+  requestRender()
+}
+$('cmp-link').onchange = (e) => {
+  cmp.linked = e.target.checked
+  if (cmp.linked) cmpLink.force() // linked again: B takes A's view
+}
+$('file-input-b').accept = SUPPORTED_EXT.map((e) => '.' + e).join(',')
+$('file-input-b').onchange = (e) => {
+  const files = Array.from(e.target.files || [])
+  e.target.value = '' // the same file can be chosen again
+  if (files.length) openCompareFile(files)
 }
 
 new ResizeObserver(resize).observe($('stage'))

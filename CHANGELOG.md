@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Compare (stage 1)**: the *Compare* button next to *More* shows a second file (B) beside the open one (A), each in its own view with its own three.js scene, side by side (no slider). B is chosen with *Choose B…* or dropped on the right half. The cameras are linked (untick *Link cameras* to move them apart; ticking it again puts B on A's view). Both models keep their real size: nothing is scaled, B is only moved onto A's floor and middle; when the two files give different units (or one does not say) a note under the file names says so.
+- B lives in memory only: it is never written to the kept-file store (A is kept as before). The one-file limits are unchanged (`GATE_BYTES`, `HARD_MAX_BYTES`); the sum of A and B is checked against the same two values (above the hard limit B is refused, above the gate you are asked). *Close B*, *Compare* again, *Close* and closing the page give B's geometry, textures, helpers, second renderer and its WebGL context back; replacing B releases the old file before the new one is decoded.
+- The single view is unchanged while the comparison is off (no second renderer, no extra work per frame). Stage 1 limits: B shows its original materials (no studio look, shading, section, animation, splat renderer, measuring or export; those stay with A), and a .gltf with separate files, a USDZ file or a splat renderer file cannot be B in full.
+- Tests: `test/compare.test.mjs` (combined limit, release of B, link of the cameras, real size, single view untouched, strings); `dev/e2e-compare.mjs` (browser: starts only Playwright Chromium, never Google Chrome or a running session; without it the script stops with status 1, no install, no fallback).
+
 ## 0.37.1
 
 - Keep the file chooser reachable in short windows and carry the plugin accent through focus and selection.

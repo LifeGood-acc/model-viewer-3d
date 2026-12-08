@@ -87,6 +87,23 @@ levels `orca plugin logs` keeps, so the state line is a `console.warn`.
 
 - **The last file comes back.** Orca builds a panel's frame anew when the panel is shown again (the right sidebar was closed and opened, another panel was in front), and an editor tab when it is shown again, so what the page held would be gone. The last file you **dropped, chose or pasted** is therefore kept in the plugin's own browser storage (IndexedDB of its frame, this computer only, up to 200 MiB) and opened again when the panel (or the start file) starts without a document, with the camera and the display switches. The next file replaces it; **Close file…** (it asks first) deletes it; a file larger than 200 MiB is not kept (the panel says so). A file Orca opens in an editor tab is never replaced by it. The agent can see frame starts as `model-viewer-3d-boot` lines in `orca plugin logs`.
 
+## Compare two files (stage 1)
+
+*Compare* (next to *More* in the bar) puts a second file, **B**, beside the open one, **A**: two views side by side, each with its own scene
+(no slider). Choose B with *Choose B…* or drop it on the right half; a drop on the left half still replaces A. A header over each view names
+the file, its type and its size in the file's own unit. Nothing is scaled: both models are drawn at the size they have, and B is only moved
+onto A's floor and middle. **If the units differ** (a GLB is in meters, a 3MF may be in millimeters) or one file does not say (STL, OBJ, PLY),
+a note under the headers says so; the numbers are then not comparable as they stand. The Edit tab's *Unit* row converts or labels the unit of the file on screen (A) first.
+
+- **Cameras** are linked by default: orbiting, panning or zooming either view moves the other. Untick *Link cameras* to move them apart;
+  ticking it again puts B on A's view. A view preset or *Show all* fits both models and applies to both views.
+- **Memory**: B is held in memory only and never kept for the next start (A is kept as before). The size limits are the same as for one file;
+  A and B together are checked against them (more than 1.5 GB in all is refused, more than 150 MB in all asks first).
+- **Releasing**: *Close B*, a second *Compare*, *Close* (the file) and closing the page give B's geometry, textures, helpers and its own
+  renderer back; *Replace B…* releases the old B before the new file is decoded.
+- **Not in stage 1**: B shows its original materials and ignores the studio look, shading, section, explode, animation, measuring and export
+  (they work on A); a USDZ file cannot be B, a splat file shows its colored points in B, a .gltf with separate files needs them to be inside the file.
+
 ## Export
 
 **Export…** in the toolbar (or `E`) opens the **Export** dialog: choose **Image**, **Film** or **3D file** (and the format), press **Create copy**,
@@ -238,6 +255,7 @@ companion plugin **STEP Viewer 3D**.
 orca plugin validate . --json && orca plugin check . --json && orca plugin test . --json
 python3 dev/make_samples.py                  # generate samples/ (synthetic models, standard library; not committed, ignored by git)
 node dev/e2e-export.mjs                      # export every format in Chrome and open the copies again (needs Google Chrome)
+node dev/e2e-compare.mjs                     # the A/B comparison: side by side, linked cameras, units, release of B (needs Playwright Chromium; never uses Google Chrome; stops with status 1 without it)
 node dev/make_big.mjs /tmp/big 140 3.2          # large synthetic files for measuring (never committed)
 node dev/measure-compress.mjs /tmp/big/big.glb 45   # time, memory and size of "GLB, compressed" (or --tool=decimate|check|merge)
 npm ci && npm run build                      # rebuild editor/vendor from the locked npm packages (package-lock.json); the result must equal the committed files

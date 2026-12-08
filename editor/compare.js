@@ -1,0 +1,351 @@
+// A/B comparison (stage 1): two views side by side, each with its own THREE.js scene. A is the viewer's own model; B is a second file
+// that lives in memory only. This file holds the logic that needs no page (limits, units, camera link, placement) and the factory of the
+// second view. viewer.js wires it in; with the comparison off nothing here runs and the single view is exactly what it was.
+
+/** Whether B may be added. The limits are the viewer's own one-file limits (`limits.hardMax`, `limits.gate`, from lib.js); here they are
+ *  applied to B alone and to the sum of A and B, because both files are in memory at the same time.
+ *  `aBytes`: the file on the left (0: none); `bBytes`: the file to add; `approved`: the person already said yes to the question.
+ *  Returns { action: 'toobig' | 'toobig_sum' | 'gate' | 'load', total }. */
+export function planCompare({ aBytes, bBytes, limits, approved }) {
+  const a = Math.max(0, Number(aBytes) || 0)
+  const b = Math.max(0, Number(bBytes) || 0)
+  const total = a + b
+  if (b > limits.hardMax) return { action: 'toobig', total }
+  if (total > limits.hardMax) return { action: 'toobig_sum', total }
+  if (total > (limits.gate ?? Infinity) && !approved) return { action: 'gate', total }
+  return { action: 'load', total }
+}
+
+/** Compares the units of the two files. Never scales anything: it only says whether the numbers are in the same unit.
+ *  `a`, `b`: { short, assumed? } as the viewer keeps them. Returns { differ, assumed, a, b }:
+ *  `differ`: the stated units are not the same (the sizes on screen are not comparable as they stand);
+ *  `assumed`: at least one unit is a guess (PLY, OBJ, STL ... do not say), so equal numbers prove nothing. */
+export function unitCompare(a, b) {
+  const sa = a && a.short ? String(a.short) : ''
+  const sb = b && b.short ? String(b.short) : ''
+  return { differ: sa !== sb, assumed: !!((a && a.assumed) || (b && b.assumed)), a: sa, b: sb }
+}
+
+const EPS = 1e-9
+const same3 = (u, v) => Math.abs(u.x - v.x) < EPS && Math.abs(u.y - v.y) < EPS && Math.abs(u.z - v.z) < EPS
+export function samePose(a, b) {
+  return same3(a.camera.position, b.camera.position) && same3(a.controls.target, b.controls.target) && Math.abs(a.camera.zoom - b.camera.zoom) < EPS
+}
+
+/** Puts the camera of `src` where the camera of `dst` is: position, target and zoom (the lens and the depth range stay each view's own). */
+export function copyPose(src, dst) {
+  if (samePose(src, dst)) return false
+  dst.camera.position.copy(src.camera.position)
+  dst.camera.up.copy(src.camera.up)
+  dst.camera.zoom = src.camera.zoom
+  dst.controls.target.copy(src.controls.target)
+  dst.camera.updateProjectionMatrix()
+  dst.controls.update()
+  return true
+}
+
+/** The link between the two cameras: moving one moves the other while `isLinked()` says so. The copy does not echo back. */
+export function createPoseLink(a, b, isLinked) {
+  let busy = false
+  const run = (src, dst) => {
+    if (busy || !isLinked()) return false
+    busy = true
+    try {
+      return copyPose(src, dst)
+    } finally {
+      busy = false
+    }
+  }
+  return {
+    fromA: () => run(a, b),
+    fromB: () => run(b, a),
+    /** Both cameras to the pose of A, whether linked or not (a preset or "Show all" is for both). */
+    force: () => {
+      if (busy) return false
+      busy = true
+      try {
+        return copyPose(a, b)
+      } finally {
+        busy = false
+      }
+    }
+  }
+}
+
+/** Where B stands so that it can be compared with A without changing a size: the same floor and the same middle (x, z) as A. Only a move.
+ *  Boxes are { min: {x,y,z}, max: {x,y,z} }. Without A, B stands on y = 0 around the origin. */
+export function placeBeside(aBox, bBox) {
+  const cx = (b) => (b.min.x + b.max.x) / 2
+  const cz = (b) => (b.min.z + b.max.z) / 2
+  if (!aBox) return { x: -cx(bBox), y: -bBox.min.y, z: -cz(bBox) }
+  return { x: cx(aBox) - cx(bBox), y: aBox.min.y - bBox.min.y, z: cz(aBox) - cz(bBox) }
+}
+
+/** The box around several boxes, as { center: [x,y,z], diag, radius } (diag: length of its diagonal; at least 1e-6). */
+export function unionFit(boxes) {
+  const list = boxes.filter(Boolean)
+  if (!list.length) return null
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  for (const b of list) {
+    for (const [i, k] of ['x', 'y', 'z'].entries()) {
+      lo[i] = Math.min(lo[i], b.min[k])
+      hi[i] = Math.max(hi[i], b.max[k])
+    }
+  }
+  const diag = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), 1e-6)
+  return { center: [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2), diag, radius: diag / 2 }
+}
+
+/** The second view. `deps`: { THREE, OrbitControls, canvas, makeRenderer?, disposeObject, niceStep, onChange }.
+ *  `makeRenderer(canvas)` defaults to a WebGLRenderer (a test passes a stand-in). The renderer, the scene and the controls are made when the
+ *  view is opened and given back by `end()`, so a viewer that never compares never owns a second WebGL context. */
+export function createCompareView(deps) {
+  const { THREE, OrbitControls, canvas, disposeObject, niceStep } = deps
+  let renderer = null
+  let scene = null
+  let camera = null
+  let controls = null
+  let placement = null
+  let modelRoot = null
+  let helpers = null
+  let model = null
+  let meta = null
+  let box = null // B's box in the world of its own scene, after placement
+  let flags = { grid: true, axes: true, box: false, dark: false }
+  let want = false
+  let raf = 0
+  let lost = false
+  const fileSize = new THREE.Vector3()
+  const onLost = (e) => {
+    e.preventDefault()
+    lost = true
+  }
+  const onRestored = () => {
+    lost = false
+    api.requestRender()
+  }
+
+  function ensure() {
+    if (renderer) return
+    renderer = deps.makeRenderer ? deps.makeRenderer(canvas) : new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' })
+    renderer.setPixelRatio(Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2))
+    renderer.localClippingEnabled = true
+    scene = new THREE.Scene()
+    camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000)
+    camera.up.set(0, 1, 0)
+    scene.add(camera)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6))
+    const headlight = new THREE.DirectionalLight(0xffffff, 1.8) // light from the camera, as in A
+    headlight.position.set(0.3, 0.6, 1)
+    headlight.target.position.set(0, 0, -1)
+    camera.add(headlight, headlight.target)
+    placement = new THREE.Group()
+    modelRoot = new THREE.Group()
+    placement.add(modelRoot)
+    helpers = new THREE.Group()
+    scene.add(placement, helpers)
+    controls = new OrbitControls(camera, canvas)
+    controls.screenSpacePanning = true
+    controls.zoomToCursor = true
+    controls.enableDamping = false
+    controls.addEventListener('change', () => {
+      api.requestRender()
+      if (deps.onChange) deps.onChange()
+    })
+    canvas.addEventListener('webglcontextlost', onLost)
+    canvas.addEventListener('webglcontextrestored', onRestored)
+  }
+
+  function clearHelpers() {
+    if (!helpers) return
+    for (const o of [...helpers.children]) {
+      helpers.remove(o)
+      if (o.geometry) o.geometry.dispose()
+      if (o.material) o.material.dispose()
+    }
+  }
+
+  function applyUp(up) {
+    modelRoot.rotation.set(0, 0, 0)
+    if (up === '-y') modelRoot.rotation.x = Math.PI
+    else if (up === 'z') modelRoot.rotation.x = -Math.PI / 2
+  }
+
+  function applyFlags() {
+    for (const o of helpers ? helpers.children : []) {
+      if (o.userData.kind === 'grid') {
+        o.visible = flags.grid
+        o.material.color.set(flags.dark ? 0x6b7078 : 0x8b9098)
+      } else if (o.userData.kind === 'axes') o.visible = flags.axes
+      else if (o.userData.kind === 'box') o.visible = flags.box
+    }
+  }
+
+  const api = {
+    get active() {
+      return !!renderer
+    },
+    get hasModel() {
+      return !!model
+    },
+    get model() {
+      return model
+    },
+    get box() {
+      return box
+    },
+    get camera() {
+      return camera
+    },
+    get controls() {
+      return controls
+    },
+    get scene() {
+      return scene
+    },
+    get renderer() {
+      return renderer
+    },
+    info() {
+      return model ? { ...meta, size: [fileSize.x, fileSize.y, fileSize.z], box } : null
+    },
+    open() {
+      ensure()
+      canvas.hidden = false
+    },
+    /** Puts a decoded file into the view in place of the one before (which is given back first). `obj`: the decoded three.js object;
+     *  `m`: { name, type, bytes, unit, up, tris, parts }; `aBox`: A's box in the world (or null). Fails (throws) before anything is
+     *  replaced when the object has no usable bounds. */
+    setModel(obj, m, aBox) {
+      ensure()
+      const meshes = []
+      obj.traverse((o) => {
+        if (o.geometry && o.geometry.getAttribute('position') && (o.isMesh || o.isPoints || o.isLine)) meshes.push(o)
+      })
+      if (!meshes.length) throw new Error('no_geometry')
+      // the new file is checked before the old one is given back, so a bad file leaves B as it was
+      for (const o of meshes) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+        const g = o.geometry.boundingBox
+        if (g.isEmpty() || ![g.min.x, g.min.y, g.min.z, g.max.x, g.max.y, g.max.z].every(Number.isFinite)) throw new Error('bad_coords')
+      }
+      api.release()
+      model = obj
+      meta = m
+      placement.position.set(0, 0, 0)
+      applyUp(m.up)
+      modelRoot.add(model)
+      modelRoot.updateMatrixWorld(true)
+      const inv = modelRoot.matrixWorld.clone().invert()
+      const fb = new THREE.Box3()
+      for (const o of meshes) fb.union(o.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(o.matrixWorld)))
+      fb.getSize(fileSize)
+      api.place(aBox)
+      return api.info()
+    },
+    /** Moves B next to A's floor and middle (no scaling) and rebuilds B's helpers. Called again whenever A changes. */
+    place(aBox) {
+      if (!model) return
+      placement.position.set(0, 0, 0)
+      modelRoot.updateMatrixWorld(true)
+      const raw = new THREE.Box3()
+      model.traverse((o) => {
+        if (o.geometry && o.geometry.getAttribute('position') && (o.isMesh || o.isPoints || o.isLine)) {
+          o.updateWorldMatrix(true, false)
+          raw.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld))
+        }
+      })
+      const off = placeBeside(aBox, raw)
+      placement.position.set(off.x, off.y, off.z)
+      placement.updateMatrixWorld(true)
+      box = raw.clone().translate(new THREE.Vector3(off.x, off.y, off.z))
+      clearHelpers()
+      const size = box.getSize(new THREE.Vector3())
+      const center = box.getCenter(new THREE.Vector3())
+      const diag = Math.max(size.length(), 1e-6)
+      const horiz = Math.max(size.x, size.z, diag * 0.1)
+      const step = niceStep(horiz * 1.5)
+      const cells = Math.min(200, Math.max(4, Math.ceil((horiz * 1.6) / step / 2) * 2))
+      const grid = new THREE.GridHelper(cells * step, cells, 0x888888, 0x888888)
+      grid.position.set(center.x, box.min.y, center.z)
+      grid.material.transparent = true
+      grid.material.opacity = 0.35
+      grid.userData.kind = 'grid'
+      const axes = new THREE.AxesHelper(diag * 0.12)
+      axes.material.depthTest = false
+      axes.renderOrder = 10
+      axes.userData.kind = 'axes'
+      const bx = new THREE.Box3Helper(box, 0xe0a030)
+      bx.userData.kind = 'box'
+      helpers.add(grid, axes, bx)
+      applyFlags()
+    },
+    setFlags(f) {
+      flags = { ...flags, ...f }
+      applyFlags()
+    },
+    /** The depth range of the camera (shared with A's so that a very large and a very small model fit in one view). */
+    setDepth(near, far) {
+      if (!camera) return
+      camera.near = near
+      camera.far = far
+      camera.updateProjectionMatrix()
+      controls.maxDistance = far * 0.8
+      controls.minDistance = near * 2
+    },
+    resize(w, h) {
+      if (!renderer) return
+      renderer.setSize(Math.max(1, w), Math.max(1, h), false)
+      camera.aspect = Math.max(1, w) / Math.max(1, h)
+      camera.updateProjectionMatrix()
+      api.requestRender()
+    },
+    /** Gives back B's file only (geometry, materials, textures); the view stays open and empty. */
+    release() {
+      if (!model) return
+      modelRoot.remove(model)
+      disposeObject(model)
+      model = null
+      meta = null
+      box = null
+      clearHelpers()
+    },
+    /** One frame. `from` is A's scene: B shows the same background (a color, a gradient, or none for the checker pattern). */
+    render(from) {
+      if (!renderer || lost) return
+      if (from) {
+        scene.background = from.background
+        canvas.classList.toggle('studio-clear', from.background === null)
+      }
+      renderer.render(scene, camera)
+    },
+    requestRender() {
+      if (!renderer || want || lost) return
+      want = true
+      raf = requestAnimationFrame(() => {
+        want = false
+        raf = 0
+        api.render(deps.source ? deps.source() : null)
+      })
+    },
+    /** Closes the view: B's file, the helpers, the controls, the renderer and its WebGL context are all given back. */
+    end() {
+      api.release()
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      want = false
+      if (!renderer) return
+      clearHelpers()
+      controls.dispose()
+      canvas.removeEventListener('webglcontextlost', onLost)
+      canvas.removeEventListener('webglcontextrestored', onRestored)
+      scene.clear()
+      renderer.dispose()
+      if (typeof renderer.forceContextLoss === 'function') renderer.forceContextLoss()
+      renderer = scene = camera = controls = placement = modelRoot = helpers = null
+      canvas.hidden = true
+    }
+  }
+  return api
+}
