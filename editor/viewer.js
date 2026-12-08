@@ -210,7 +210,21 @@ function resize() {
   camera.aspect = wa / h
   camera.updateProjectionMatrix()
   if (cmpView.active) cmpView.resize(w - wa, h)
+  placeCompareCube()
   requestRender()
+}
+// In the comparison the headers (and the unit note, one line or several) cover the top of the view: the orientation cube sits under them.
+// The shared view code puts the cube's own top back at every change, so the place is a CSS variable on the stage that viewer.css applies
+// (#stage.cmp-on .viewcube); outside the comparison the variable is gone and the cube's own place is untouched.
+function placeCompareCube() {
+  const stage = $('stage')
+  if (!cmpView.active) {
+    stage.style.removeProperty('--cmp-cube-top')
+    return
+  }
+  let bottom = $('cmp-a').getBoundingClientRect().bottom
+  for (const e of [$('cmp-units'), document.getElementById('measure-bar')]) if (e && !e.hidden && e.getClientRects().length > 0) bottom = Math.max(bottom, e.getBoundingClientRect().bottom)
+  stage.style.setProperty('--cmp-cube-top', `${Math.max(8, Math.ceil(bottom - stage.getBoundingClientRect().top) + 8)}px`)
 }
 // Controls that need a model are disabled (not hidden) until one is shown, so the toolbar does not jump when a file loads.
 function setHasModel(has) {
@@ -2670,6 +2684,7 @@ function updateCompareHeads() {
   for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && u.differ)
   $('cmp-close-b').hidden = !b
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
+  placeCompareCube()
 }
 // near and far for both cameras: the one range that holds both models (a tiny part next to a big one)
 function compareDepth() {

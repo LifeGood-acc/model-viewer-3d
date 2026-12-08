@@ -22,6 +22,7 @@ body { --orca-ring: var(--on-text); }
 #gl-b:focus-visible { outline: 2px solid var(--orca-ring, var(--on)); outline-offset: -2px; }
 #stage.cmp-on #gl { right: 50%; width: 50%; }
 .cmp[hidden] { display: none; }
+#stage.cmp-on .viewcube { top: var(--cmp-cube-top, 8px) !important; } /* under the headers and the unit note; the shared view code resets an inline top, this rule keeps it */
 .cmp { position: absolute; inset: 0; pointer-events: none; font-size: 12px; }
 .cmp-heads { display: flex; }
 .cmp-head { flex: 1 1 50%; min-width: 0; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); background: color-mix(in srgb, var(--bg) 78%, transparent); }

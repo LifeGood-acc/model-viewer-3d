@@ -117,6 +117,7 @@ try {
   await open(modelFile)
   await sleep(400)
 
+  const cubeTop0 = await ev(`Math.round(document.getElementById('viewcube').getBoundingClientRect().top - document.getElementById('stage').getBoundingClientRect().top)`) // the cube's own place in the single view
   // single view first: one canvas in use, no comparison parts showing
   check(await ev(`document.getElementById('gl-b').hidden && document.getElementById('cmp').hidden && !document.getElementById('stage').classList.contains('cmp-on')`), 'single view: the second canvas and the comparison bar are hidden')
   check(await ev(`window.__h.compare.active === false && window.__h.compare.renderer === null`), 'single view: no second renderer exists')
@@ -148,6 +149,19 @@ try {
   check(own.every((v) => v > 0), 'B has a real size in the scene')
   check(await ev(`window.__h.compare.scene !== window.__h.scene`), 'each view has its own scene')
   check((await ev(`document.documentElement.dataset.state`)) === 'ok', 'the viewer is in a good state with both files shown')
+
+  // the orientation cube lies under the headers and the unit note (one line or several), in a wide window and a narrow one, and is still hit by a click
+  const overlap = (r, q) => r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom
+  const surfaces = () => ev(`(() => { const R = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }; const cube = document.getElementById('viewcube'); const u = document.getElementById('cmp-units'); const c = cube.querySelector('canvas'); const cr = c.getBoundingClientRect(); const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2); return { cube: R(cube), a: R(document.getElementById('cmp-a')), b: R(document.getElementById('cmp-b')), units: u.hidden ? null : R(u), unitsLines: u.hidden ? 0 : Math.round(u.getBoundingClientRect().height / (parseFloat(getComputedStyle(u).lineHeight) || 16)), shown: !cube.hidden, hit: !!hit && cube.contains(hit) } })()`)
+  for (const [w, h] of [[1200, 800], [900, 700], [520, 800]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
+    await sleep(500)
+    const f = await surfaces()
+    check(f.shown && f.units && !overlap(f.cube, f.a) && !overlap(f.cube, f.b) && !overlap(f.cube, f.units), `${w} px wide: the cube (${Math.round(f.cube.top)}-${Math.round(f.cube.bottom)}) does not overlap the headers or the unit note (${f.unitsLines} line(s), bottom ${Math.round(f.units ? f.units.bottom : 0)})`)
+    check(f.hit, `${w} px wide: a click at the middle of the cube hits the cube`)
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
+  await sleep(400)
 
   // the cameras are linked: moving A moves B
   await ev(`(() => { const { camera, controls } = window.__h; camera.position.x += 0.37; controls.update() })()`)
@@ -194,6 +208,7 @@ try {
   check(await ev(`window.__h.compare.active === false && document.getElementById('gl-b').hidden && document.getElementById('cmp').hidden && !document.getElementById('stage').classList.contains('cmp-on')`), 'ending: the second view is closed and hidden')
   const w1 = await ev(`document.getElementById('gl').clientWidth`)
   check(Math.abs(w1 - stageW) <= 1, `ending: A is back to the whole stage (${w1} of ${stageW})`)
+  check(await ev(`!document.getElementById('stage').style.getPropertyValue('--cmp-cube-top') && Math.round(document.getElementById('viewcube').getBoundingClientRect().top - document.getElementById('stage').getBoundingClientRect().top)`) === cubeTop0, `ending: the cube is back at its own place (${cubeTop0} px from the top of the view, as before the comparison)`)
   check((await ev(`document.documentElement.dataset.state`)) === 'ok' && (await count(`window.__h.parts`)) > 0, 'ending: A is still shown')
 
   console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`)
