@@ -34,7 +34,7 @@ import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
-import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare } from './compare.js'
+import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
 import { analyzeMesh } from './shared/mesh-tools.js'
 import { readPackage } from './threemf.js'
 import { dropBadTriangles, fbxSettings, fbxUnitName, parseXyz, plyAsciiShortfall, zipNames } from './formats.js'
@@ -44,7 +44,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, clipPlane, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
+import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const locale = pickLocale(orca.locale || navigator.language)
@@ -145,7 +145,7 @@ controls.listenToKeyEvents(canvas) // arrow keys pan when the view has focus
 // (no second renderer, no second WebGL context), so the single view is what it always was.
 const cmpView = createCompareView({ THREE, OrbitControls, canvas: $('gl-b'), disposeObject, niceStep, source: () => scene, onChange: () => cmpLink.fromB() && requestRender() })
 const cmp = { linked: true, seq: 0 } // linked: both cameras move together; seq: a result of an older B load is dropped
-const cmpLink = createPoseLink({ camera, controls }, { get camera() { return cmpView.camera }, get controls() { return cmpView.controls } }, () => cmp.linked && cmpView.active && cmpView.hasModel)
+const cmpLink = createPoseLink({ camera, controls }, { get camera() { return cmpView.camera }, get controls() { return cmpView.controls } }, () => cmp.linked && cmpView.active && cmpView.hasModel && !cmpView.overlay)
 let bDecoding = null // a promise while B is being decoded: A's load waits for it (decoding shares the viewer's unit and notes variables)
 
 const spinRoot = new THREE.Group() // the studio's turntable turns this (it holds the model's root)
@@ -185,7 +185,7 @@ function requestRender() {
   requestAnimationFrame(() => {
     wantRender = false
     renderer.render(scene, camera)
-    if (cmpView.active) cmpView.render(scene) // B shows A's background
+    if (cmpView.active && !cmpView.overlay) cmpView.render(scene) // B shows A's background
     viewFrame()
   })
 }
@@ -206,11 +206,11 @@ function resize() {
   const w = Math.max(1, s.clientWidth)
   const h = Math.max(1, s.clientHeight)
   viewH = h
-  const wa = cmpView.active ? Math.max(1, Math.floor(w / 2)) : w // side by side: A takes the left half, B the rest
+  const wa = cmpView.active && !cmpView.overlay ? Math.max(1, Math.floor(w / 2)) : w // side by side: A takes the left half, B the rest (overlay: A's view is the only one)
   renderer.setSize(wa, h, false)
   camera.aspect = wa / h
   camera.updateProjectionMatrix()
-  if (cmpView.active) cmpView.resize(w - wa, h)
+  if (cmpView.active && !cmpView.overlay) cmpView.resize(w - wa, h)
   placeCompareCube()
   requestRender()
 }
@@ -1683,9 +1683,11 @@ function updateClip() {
     // the axes are the file's own: map them through the "up is" rotation
     const m = fileAxisToView(c.axis, state.up)
     const tt = m.sign < 0 ? 1 - c.t : c.t
-    const pl = clipPlane(m.axis, tt, [boundsBox.min.x, boundsBox.min.y, boundsBox.min.z], [boundsBox.max.x, boundsBox.max.y, boundsBox.max.z], m.sign < 0 ? !c.flip : c.flip)
+    // one plane in the world for A and B (the range covers B too while B is shown; without B it is A's box, as before)
+    const pl = worldSectionPlane(m.axis, tt, [boundsBox, cmpView.hasModel ? cmpView.box : null], m.sign < 0 ? !c.flip : c.flip)
     clipPlane3.set(new THREE.Vector3(...pl.normal), pl.constant)
   }
+  if (cmpView.active) cmpView.setClip(c.axis && model ? { normal: clipPlane3.normal.toArray(), constant: clipPlane3.constant } : null)
   syncLayerRow()
   applyMaterialFlags()
 }
@@ -2611,7 +2613,7 @@ window.addEventListener('drop', (e) => {
   e.preventDefault()
   dragDepth = 0
   $('drop').classList.remove('over')
-  if (cmpView.active && model) {
+  if (cmpView.active && model && !cmpView.overlay) {
     // side by side: a file dropped on the right half is B, on the left half it replaces A as always
     const r = $('stage').getBoundingClientRect()
     if (e.clientX >= r.left + r.width / 2) {
@@ -2684,6 +2686,12 @@ function updateCompareHeads() {
   note.textContent = u ? (u.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : u.assumed ? t('cmp_units_assumed', { u: u.a }) : '') : ''
   for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && u.differ)
   $('cmp-close-b').hidden = !b
+  $('cmp-btools').hidden = !b
+  if (!b && cmpView.overlay) setOverlay(false)
+  $('cmp-legend').hidden = !cmpView.overlay
+  if (cmpView.overlay) $('cmp-legend').textContent = t(cmpView.overlay.sticksOut === 'a' ? 'cmp_legend_a' : 'cmp_legend_b')
+  $('cmp-legend').title = t('cmp_overlay_note') // the limits (origin, unit) stay in reach
+  $('cmp-btools').title = t('cmp_section_note')
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
   updateCompareNumbers(u)
   placeCompareCube()
@@ -2779,10 +2787,11 @@ function restoreDepthA() {
   controls.minDistance = diag / 2000
 }
 function compareAfterA(refit) {
-  if (cmpView.hasModel) cmpView.place(boundsBox)
+  if (cmpView.hasModel) cmpView.place(boundsBox) // (in the overlay: by the overlay's own rule)
   cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
   compareDepth()
   updateCompareHeads()
+  if (state.clip.axis) updateClip()
   if (refit && cmpView.hasModel) resetView()
 }
 function startCompare() {
@@ -2801,12 +2810,14 @@ function startCompare() {
 function endCompare() {
   cmp.seq++ // a B that is still being read or decoded is dropped
   if (!cmpView.active) return
+  if (cmpView.overlay) setOverlay(false)
   cmpView.end()
   $('stage').classList.remove('cmp-on')
   $('cmp').hidden = true
   cmpStatus('')
   $('b-compare').setAttribute('aria-pressed', 'false')
   restoreDepthA()
+  if (state.clip.axis) updateClip() // A's section again over A's own range
   resize()
 }
 function compareErrorText(e, type, size) {
@@ -2878,8 +2889,10 @@ async function openCompareFile(fileList) {
       throw plain(t(e && e.message === 'no_geometry' ? 'no_geometry' : 'bad_coords'))
     }
     cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
+    applyCompareLook()
     compareDepth()
     updateCompareHeads()
+    if (state.clip.axis) updateClip() // the section reaches B at once
     resetView() // both views show both models, from the corner
     cmpStatus('')
   } catch (e) {
@@ -2897,14 +2910,73 @@ $('b-compare').onclick = () => (cmpView.active ? endCompare() : startCompare())
 $('cmp-open').onclick = () => $('file-input-b').click()
 $('cmp-close-b').onclick = () => {
   cmp.seq++
+  if (cmpView.overlay) setOverlay(false)
   cmpView.release()
   cmpStatus('')
   updateCompareHeads()
+  if (state.clip.axis) updateClip()
   requestRender()
 }
 $('cmp-link').onchange = (e) => {
   cmp.linked = e.target.checked
   if (cmp.linked) cmpLink.force() // linked again: B takes A's view
+}
+// ---------- stage 2: B's look, the section on both, the overlay ----------
+function applyCompareLook() {
+  cmpView.setLook({ shading: $('cmp-shading').value, opacity: Number($('cmp-opacity').value) / 100 })
+}
+$('cmp-shading').onchange = applyCompareLook
+$('cmp-opacity').oninput = () => {
+  if (cmpView.overlay) cmpView.overlayChange({ opacity: Number($('cmp-opacity').value) / 100 })
+  else applyCompareLook()
+  requestRender()
+}
+// The overlay draws B in A's scene (the same objects, no copy): A turns solid grey while it lasts (and back, unless the person chose another look
+// meanwhile), B is orange at the chosen opacity. Nothing is scaled or aligned for the person: "Same origin" moves nothing.
+function setOverlay(on) {
+  if (on === !!cmpView.overlay) return
+  const stage = $('stage')
+  if (on) {
+    if (!cmpView.hasModel || !model) return
+    cmp.savedShading = state.shading
+    state.shading = 'solid'
+    $('shading').value = 'solid'
+    applyMaterials()
+    cmpView.overlayOn(scene, { align: $('cmp-align').value, sticksOut: $('cmp-sticks').value, opacity: Number($('cmp-opacity').value) / 100, aBox: boundsBox })
+    stage.classList.add('cmp-overlay')
+    $('cmp-overlay').checked = true
+    $('cmp-shading').disabled = true
+  } else {
+    cmpView.overlayOff(boundsBox)
+    stage.classList.remove('cmp-overlay')
+    $('cmp-overlay').checked = false
+    $('cmp-shading').disabled = false
+    if (cmp.savedShading !== undefined && state.shading === 'solid') {
+      state.shading = cmp.savedShading
+      $('shading').value = cmp.savedShading
+      applyMaterials()
+    }
+    cmp.savedShading = undefined
+    applyCompareLook()
+  }
+  $('cmp-ov-opts').hidden = !on
+  resize()
+  compareDepth()
+  updateCompareHeads()
+  if (state.clip.axis) updateClip()
+  requestRender()
+}
+$('cmp-overlay').onchange = (e) => setOverlay(e.target.checked)
+$('cmp-align').onchange = () => {
+  cmpView.overlayChange({ align: $('cmp-align').value })
+  compareDepth()
+  if (state.clip.axis) updateClip()
+  requestRender()
+}
+$('cmp-sticks').onchange = () => {
+  cmpView.overlayChange({ sticksOut: $('cmp-sticks').value })
+  updateCompareHeads()
+  requestRender()
 }
 $('file-input-b').accept = SUPPORTED_EXT.map((e) => '.' + e).join(',')
 $('file-input-b').onchange = (e) => {

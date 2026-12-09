@@ -87,7 +87,7 @@ levels `orca plugin logs` keeps, so the state line is a `console.warn`.
 
 - **The last file comes back.** Orca builds a panel's frame anew when the panel is shown again (the right sidebar was closed and opened, another panel was in front), and an editor tab when it is shown again, so what the page held would be gone. The last file you **dropped, chose or pasted** is therefore kept in the plugin's own browser storage (IndexedDB of its frame, this computer only, up to 200 MiB) and opened again when the panel (or the start file) starts without a document, with the camera and the display switches. The next file replaces it; **Close file…** (it asks first) deletes it; a file larger than 200 MiB is not kept (the panel says so). A file Orca opens in an editor tab is never replaced by it. The agent can see frame starts as `model-viewer-3d-boot` lines in `orca plugin logs`.
 
-## Compare two files (stage 1)
+## Compare two files (stages 1 and 2)
 
 ![Two views side by side: a 3MF assembly (A) and an STL bracket (B) with linked cameras and a note that their units differ](docs/images/compare-light.png)
 
@@ -107,8 +107,23 @@ a note under the headers says so; the numbers are then not comparable as they st
   A and B together are checked against them (more than 1.5 GB in all is refused, more than 150 MB in all asks first).
 - **Releasing**: *Close B*, a second *Compare*, *Close* (the file) and closing the page give B's geometry, textures, helpers and its own
   renderer back; *Replace B…* releases the old B before the new file is decoded.
-- **Not in stage 1**: B shows its original materials and ignores the studio look, shading, section, explode, animation, measuring and export
-  (they work on A); a USDZ file cannot be B, a splat file shows its colored points in B, a .gltf with separate files needs them to be inside the file.
+- **Stage 2 (section, B's look, overlay)**:
+  - *Section*: the Section row of the panel cuts A **and** B with one plane in world coordinates (A's axes turned by its *Up is* choice; B stands in the same
+    world, its own *Up is* only turns B). While B is shown, the slider covers the box around both models, so a larger B can be cut through; without B it is A's
+    box as before.
+  - *B shading* and *B opacity* (bar under the views): original, solid gray, x-ray or normals, 5 to 100 %. They change B only; A keeps its own Appearance
+    settings. The studio look stays out of B (it would need a second shadow map).
+  - *Overlay*: B is drawn inside A's scene (the same objects, no copy) with A's camera: A solid grey, B orange at the chosen opacity. *Same origin* moves
+    nothing (right for two revisions of one CAD file); *Floor and middle* uses the same move as beside A (for files with different origins, e.g. scans). The
+    second choice, *Show what B adds* or *Show what A has beyond B*, decides which side wins where surfaces lie exactly on each other: with the first, grey is A
+    (or equal) and orange is B beyond A; with the second, orange is B (or equal) and grey is A beyond B. A legend says which. It is a visual marking, not a
+    computed difference: parts of B inside A stay hidden, there is no distance heat map.
+  - **Limits**: the overlay is only meaningful when both files share one origin and one unit. Nothing is scaled or aligned automatically (a different unit shows
+    the same note as side by side, and a different *Up is* is not corrected). While the overlay is on, A is grey (its previous look comes back when it ends, unless
+    another one was chosen meanwhile); *Close B*, a second *Compare* and *Close* end it. Memory and GPU use are those of two models (not measured for two large
+    ones: UNMEASURED beyond the examples of the tests).
+- **Not in the comparison**: B ignores the studio look, explode, animation, measuring and export (they work on A); a USDZ file cannot be B, a splat file shows its
+  colored points in B, a .gltf with separate files needs them to be inside the file.
 
 ## Export
 
@@ -261,6 +276,7 @@ companion plugin **STEP Viewer 3D**.
 orca plugin validate . --json && orca plugin check . --json && orca plugin test . --json
 python3 dev/make_samples.py                  # generate samples/ (synthetic models, standard library; not committed, ignored by git)
 node dev/e2e-export.mjs                      # export every format in Chrome and open the copies again (needs Google Chrome)
+node dev/e2e-compare2.mjs                    # stage 2: the section on both, B's look, the overlay (needs Playwright Chromium; same rules)
 node dev/e2e-compare.mjs                     # the A/B comparison: side by side, linked cameras, units, release of B (needs Playwright Chromium; never uses Google Chrome; stops with status 1 without it)
 node dev/make_big.mjs /tmp/big 140 3.2          # large synthetic files for measuring (never committed)
 node dev/measure-compress.mjs /tmp/big/big.glb 45   # time, memory and size of "GLB, compressed" (or --tool=decimate|check|merge)

@@ -286,9 +286,9 @@ test('the viewer gives B back when the file is closed, when a load fails, and wh
 // ---------- the single view is not touched ----------
 test('single view: the comparison changes nothing while it is off', () => {
   const js = read('viewer.js')
-  assert.ok(/const wa = cmpView\.active \? Math\.max\(1, Math\.floor\(w \/ 2\)\) : w/.test(js), 'full width unless the comparison is on')
-  assert.ok(/if \(cmpView\.active\) cmpView\.resize\(w - wa, h\)/.test(js))
-  assert.ok(/if \(cmpView\.active\) cmpView\.render\(scene\)/.test(js), 'B is drawn only when it is open')
+  assert.ok(/const wa = cmpView\.active && !cmpView\.overlay \? Math\.max\(1, Math\.floor\(w \/ 2\)\) : w/.test(js), 'full width unless the side-by-side comparison is on')
+  assert.ok(/if \(cmpView\.active && !cmpView\.overlay\) cmpView\.resize\(w - wa, h\)/.test(js))
+  assert.ok(/if \(cmpView\.active && !cmpView\.overlay\) cmpView\.render\(scene\)/.test(js), 'B is drawn only when it is open (and not stood in A\'s scene)')
   assert.ok(/const both = cmpView\.active && cmpView\.hasModel \? unionFit/.test(js), 'a preset fits A alone unless B is shown')
   assert.ok(/fitDistance\(both \? both\.radius : diag \/ 2, camera\.fov, camera\.aspect\)/.test(js))
   assert.ok(/if \(bDecoding\) await bDecoding/.test(js), 'A\'s load waits only while B is decoding')

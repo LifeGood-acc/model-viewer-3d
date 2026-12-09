@@ -117,6 +117,45 @@ export function unionFit(boxes) {
   return { center: [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2), diag, radius: diag / 2 }
 }
 
+// The section plane for both views, in WORLD coordinates (the world of A's scene: A's file axes turned by its "Up is" choice). B stands in that
+// same world (its own up choice is applied below the placement), so one plane cuts both models at the same place. The range of the slider is
+// the box around A and B (only A's box without B), so that a larger B can be cut through too. `axis`: 'x' | 'y' | 'z' of the WORLD; `t`: 0..1
+// along that range; `flip`: keep the other side. Returns { normal: [x,y,z], constant } (three.js plane: normal . p + constant >= 0 stays), or null.
+export function worldSectionPlane(axis, t, boxes, flip) {
+  const i = { x: 0, y: 1, z: 2 }[axis]
+  const list = boxes.filter(Boolean)
+  if (i === undefined || !list.length) return null
+  const k = 'xyz'[i]
+  const lo = Math.min(...list.map((b) => b.min[k]))
+  const hi = Math.max(...list.map((b) => b.max[k]))
+  const pos = lo + (hi - lo) * Math.min(1, Math.max(0, t))
+  const n = [0, 0, 0]
+  n[i] = flip ? -1 : 1
+  return { normal: n, constant: flip ? pos : -pos }
+}
+
+export const OVERLAY_ALIGN = ['origin', 'floor']
+export const B_SHADINGS = ['original', 'solid', 'xray', 'normals']
+// Where B stands in the overlay. 'origin': no move at all (the same origin as A: the right choice for two revisions of one CAD file);
+// 'floor': the same floor and middle as beside A (for files whose origins differ, such as scans). Never a scale.
+export function overlayOffset(align, aBox, bBox) {
+  if (align === 'floor') return placeBeside(aBox, bBox)
+  return { x: 0, y: 0, z: 0 }
+}
+
+// What sticks out, in the overlay. A and B are drawn in one scene; where their surfaces lie on each other one of them has to win.
+// 'b': A wins (B is pushed back): grey = A or equal, orange = B beyond A. 'a': B wins: orange = B or equal, grey = A beyond B.
+// Returns the polygon offset of B's materials.
+export function overlayOffsetFor(sticksOut) {
+  return sticksOut === 'a' ? { factor: -2, units: -2 } : { factor: 2, units: 2 }
+}
+
+// A look for B: opacity 0.05..1, one of B_SHADINGS; anything else falls back to the safe value.
+export function cleanLook(l) {
+  const o = l && l.opacity !== null && l.opacity !== undefined ? Number(l.opacity) : NaN
+  return { shading: l && B_SHADINGS.includes(l.shading) ? l.shading : 'original', opacity: Number.isFinite(o) ? Math.min(1, Math.max(0.05, o)) : 1 }
+}
+
 /** The second view. `deps`: { THREE, OrbitControls, canvas, makeRenderer?, disposeObject, niceStep, onChange }.
  *  `makeRenderer(canvas)` defaults to a WebGLRenderer (a test passes a stand-in). The renderer, the scene and the controls are made when the
  *  view is opened and given back by `end()`, so a viewer that never compares never owns a second WebGL context. */
@@ -136,6 +175,10 @@ export function createCompareView(deps) {
   let want = false
   let raf = 0
   let lost = false
+  let clip = null // the section plane (world), or null
+  let look = { shading: 'original', opacity: 1 }
+  let ov = null // the overlay: { scene, align, sticksOut, opacity, aBox } while B stands in A's scene
+  let looks = null // the materials B owns for its looks (grey, x-ray, normals, the overlay tint)
   const fileSize = new THREE.Vector3()
   const onLost = (e) => {
     e.preventDefault()
@@ -202,6 +245,76 @@ export function createCompareView(deps) {
     }
   }
 
+  function meshesOf(root) {
+    const r = []
+    if (root) root.traverse((o) => o.geometry && (o.isMesh || o.isPoints || o.isLine) && r.push(o))
+    return r
+  }
+  function rawBox() {
+    const raw = new THREE.Box3()
+    for (const o of meshesOf(model)) {
+      o.updateWorldMatrix(true, false)
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+      raw.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld))
+    }
+    return raw
+  }
+  function ownLooks() {
+    if (looks) return looks
+    looks = {
+      solid: new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.9, metalness: 0 }),
+      xray: new THREE.MeshBasicMaterial({ color: 0x6fa8dc, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }),
+      normals: new THREE.MeshNormalMaterial(),
+      tint: new THREE.MeshStandardMaterial({ color: 0xe8872a, roughness: 0.8, metalness: 0, side: THREE.DoubleSide })
+    }
+    return looks
+  }
+  function disposeLooks() {
+    if (!looks) return
+    for (const m of Object.values(looks)) m.dispose()
+    looks = null
+  }
+  // Draws B as `look` and `clip` say: its own materials (or a grey, x-ray or normals look; in the overlay the orange tint) at the chosen opacity,
+  // cut by the world plane. A's materials are never touched. The materials of the file stay on the objects (`userData.cmpOrig`) and come back.
+  function applyLook() {
+    if (!model) return
+    const L = ownLooks()
+    const planes = clip ? [clip] : null
+    const kind = ov ? 'tint' : look.shading
+    const off = ov ? overlayOffsetFor(ov.sticksOut) : null
+    const op = ov ? ov.opacity : look.opacity
+    for (const mesh of meshesOf(model)) {
+      if (mesh.userData.cmpOrig === undefined) mesh.userData.cmpOrig = mesh.material
+      const orig = mesh.userData.cmpOrig
+      const use = mesh.isMesh && kind !== 'original' ? L[kind] : orig
+      mesh.material = use
+      for (const m of Array.isArray(use) ? use : [use]) {
+        if (m.userData.cmpBase === undefined) m.userData.cmpBase = { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, po: m.polygonOffset, pf: m.polygonOffsetFactor, pu: m.polygonOffsetUnits }
+        const b = m.userData.cmpBase
+        m.transparent = b.transparent || op < 1
+        m.opacity = b.opacity * op
+        m.depthWrite = op < 1 ? false : b.depthWrite
+        m.clippingPlanes = planes
+        m.polygonOffset = off ? true : b.po
+        m.polygonOffsetFactor = off ? off.factor : b.pf
+        m.polygonOffsetUnits = off ? off.units : b.pu
+      }
+    }
+    api.requestRender()
+  }
+  // Puts the materials of the file back on B's objects (before B is disposed, so that no material of the file is left behind).
+  function restoreOwn() {
+    for (const mesh of meshesOf(model)) {
+      if (mesh.userData.cmpOrig === undefined) continue
+      mesh.material = mesh.userData.cmpOrig
+      delete mesh.userData.cmpOrig
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        const b = m.userData.cmpBase
+        if (b) Object.assign(m, { transparent: b.transparent, opacity: b.opacity, depthWrite: b.depthWrite, polygonOffset: b.po, polygonOffsetFactor: b.pf, polygonOffsetUnits: b.pu, clippingPlanes: null })
+      }
+    }
+  }
+
   const api = {
     get active() {
       return !!renderer
@@ -262,11 +375,13 @@ export function createCompareView(deps) {
       for (const o of meshes) fb.union(o.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(o.matrixWorld)))
       fb.getSize(fileSize)
       api.place(aBox)
+      applyLook()
       return api.info()
     },
     /** Moves B next to A's floor and middle (no scaling) and rebuilds B's helpers. Called again whenever A changes. */
     place(aBox) {
       if (!model) return
+      if (ov) return api.overlayPlace(aBox) // in the overlay B is placed by its own rule (origin or floor), not beside A
       placement.position.set(0, 0, 0)
       modelRoot.updateMatrixWorld(true)
       const raw = new THREE.Box3()
@@ -301,6 +416,68 @@ export function createCompareView(deps) {
       helpers.add(grid, axes, bx)
       applyFlags()
     },
+    // The section for B: a world plane { normal, constant } (or null). Applies at once and to every file loaded later.
+    setClip(plane) {
+      clip = plane ? new THREE.Plane(new THREE.Vector3(...plane.normal), plane.constant) : null
+      applyLook()
+    },
+    get clip() {
+      return clip
+    },
+    // B's shading and opacity ({ shading: 'original' | 'solid' | 'xray' | 'normals', opacity }). A is not affected; no studio look (no second shadow map).
+    setLook(l) {
+      look = cleanLook(l)
+      applyLook()
+    },
+    get look() {
+      return look
+    },
+    get overlay() {
+      return ov
+    },
+    // The overlay: B stands in A's scene (`target`; no second copy of anything), orange at `opacity`, in A's world, seen with A's camera.
+    // B's own canvas goes quiet; `overlayOff` puts B back into its own scene with its own materials.
+    overlayOn(target, o = {}) {
+      if (!renderer || !model || ov) return false
+      ov = { scene: target, align: OVERLAY_ALIGN.includes(o.align) ? o.align : 'origin', sticksOut: o.sticksOut === 'a' ? 'a' : 'b', opacity: Math.min(1, Math.max(0.05, Number(o.opacity) || 0.5)), aBox: o.aBox || null }
+      target.add(placement)
+      canvas.hidden = true
+      api.overlayPlace(ov.aBox)
+      applyLook()
+      return true
+    },
+    // Moves B for the overlay (origin: no move; floor: floor and middle of A). Also used when A changes.
+    overlayPlace(aBox) {
+      if (!ov || !model) return
+      ov.aBox = aBox || null
+      placement.position.set(0, 0, 0)
+      placement.updateMatrixWorld(true)
+      const raw = rawBox()
+      const off = overlayOffset(ov.align, aBox, raw)
+      placement.position.set(off.x, off.y, off.z)
+      placement.updateMatrixWorld(true)
+      box = raw.clone().translate(new THREE.Vector3(off.x, off.y, off.z))
+    },
+    overlayChange(o) {
+      if (!ov) return
+      if (OVERLAY_ALIGN.includes(o.align)) ov.align = o.align
+      if (o.sticksOut !== undefined) ov.sticksOut = o.sticksOut === 'a' ? 'a' : 'b'
+      if (o.opacity !== undefined) ov.opacity = Math.min(1, Math.max(0.05, Number(o.opacity) || ov.opacity))
+      api.overlayPlace(ov.aBox)
+      applyLook()
+    },
+    overlayOff(aBox) {
+      if (!ov) return false
+      ov.scene.remove(placement)
+      ov = null
+      if (scene) scene.add(placement)
+      canvas.hidden = false
+      if (model) {
+        api.place(aBox)
+        applyLook()
+      }
+      return true
+    },
     setFlags(f) {
       flags = { ...flags, ...f }
       applyFlags()
@@ -324,6 +501,7 @@ export function createCompareView(deps) {
     /** Gives back B's file only (geometry, materials, textures); the view stays open and empty. */
     release() {
       if (!model) return
+      restoreOwn()
       modelRoot.remove(model)
       disposeObject(model)
       model = null
@@ -333,7 +511,7 @@ export function createCompareView(deps) {
     },
     /** One frame. `from` is A's scene: B shows the same background (a color, a gradient, or none for the checker pattern). */
     render(from) {
-      if (!renderer || lost) return
+      if (!renderer || lost || ov) return
       if (from) {
         scene.background = from.background
         canvas.classList.toggle('studio-clear', from.background === null)
@@ -351,7 +529,9 @@ export function createCompareView(deps) {
     },
     /** Closes the view: B's file, the helpers, the controls, the renderer and its WebGL context are all given back. */
     end() {
+      if (ov) api.overlayOff(null)
       api.release()
+      disposeLooks()
       if (raf) cancelAnimationFrame(raf)
       raf = 0
       want = false

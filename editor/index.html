@@ -67,6 +67,22 @@
         <button id="cmp-open" data-i18n="cmp_choose_b">Choose B…</button>
         <button id="cmp-close-b" hidden data-i18n="cmp_close_b">Close B</button>
       </div>
+      <div id="cmp-legend" class="cmp-legend" role="status" hidden></div>
+      <div id="cmp-btools" class="cmp-tools cmp-btools" hidden>
+        <label><span data-i18n="cmp_b_look">B shading</span>
+          <select id="cmp-shading">
+            <option value="original" data-i18n="sh_original">Original</option>
+            <option value="solid" data-i18n="sh_solid">Solid gray</option>
+            <option value="xray" data-i18n="sh_xray">X-ray</option>
+            <option value="normals" data-i18n="sh_normals">Normals</option>
+          </select></label>
+        <label><span data-i18n="cmp_b_opacity">B opacity</span> <input id="cmp-opacity" type="range" min="5" max="100" value="100"></label>
+        <label data-i18n-title="cmp_overlay_tip"><input id="cmp-overlay" type="checkbox"> <span data-i18n="cmp_overlay">Overlay</span></label>
+        <span id="cmp-ov-opts" hidden>
+          <select id="cmp-align" data-i18n-title="cmp_align_tip"><option value="origin" data-i18n="cmp_align_origin">Same origin</option><option value="floor" data-i18n="cmp_align_floor">Floor and middle</option></select>
+          <select id="cmp-sticks"><option value="b" data-i18n="cmp_sticks_b">Show what B adds</option><option value="a" data-i18n="cmp_sticks_a">Show what A has beyond B</option></select>
+        </span>
+      </div>
     </div>
     <div id="msg" class="msg" role="status"><div id="msg-text">Waiting for the file …</div><button id="b-load-cancel" hidden data-i18n="cancel">Cancel</button></div>
     
