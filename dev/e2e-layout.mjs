@@ -504,7 +504,8 @@ try {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mb[0], y: mb[1] })
   await sleep(200)
   const hov = await ev(`(() => { const b = document.getElementById('b-measure'); const c = getComputedStyle(b); return { hover: b.matches(':hover'), bg: c.backgroundColor, fg: c.color } })()`)
-  check(hov.hover && hov.bg === 'rgb(37, 99, 235)' && hov.fg === 'rgb(255, 255, 255)', `[hover] Measure is on and under the pointer: still blue with white text (${hov.bg} / ${hov.fg})`)
+  const activeBackground = isStep ? 'rgb(194, 65, 12)' : 'rgb(37, 99, 235)'
+  check(hov.hover && hov.bg === activeBackground && hov.fg === 'rgb(255, 255, 255)', `[hover] Active Measure retains the viewer accent (${activeBackground}) and white text (${hov.bg} / ${hov.fg})`)
   await press('b-measure')
   // ===== UX v3 E2a: cards and the three-column layout from 1200 px (THREE_AT); the panel stays beside the view below that =====
   for (const lang of ['de', 'en']) {
