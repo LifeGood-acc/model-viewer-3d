@@ -459,6 +459,11 @@ export function buildChrome({ t, locale = undefined, version = '', step = false,
     const box = el('div', { id: 'part-sec', className: 'tabsec', hidden: partSec.hidden }, el('p', { className: 'hint', id: 'parts-hint', textContent: t('ch_p_hint') }), ...[kids.filter].filter(Boolean), el('p', { className: 'hint parts-cap', id: 'parts-cap', textContent: t('ch_p_tris') }), treeWrap, el('p', { className: 'hint parts-note', id: 'parts-note', hidden: true, role: 'status' })) // what the Δ after a name stands for
     if (countLine) box.append(countLine)
     box.append(...[kids.explode, kids.opacity].filter(Boolean))
+    // the small-parts filter and the parts table (G-S1): the viewer fills the two hosts (part-bom-ui.js)
+    box.append(
+      el('div', { id: 'small-host', className: 'small-host' }),
+      el('details', { id: 'bom-card', className: 'bom-card' }, el('summary', { textContent: t('ch_card_bom') }), el('p', { className: 'hint', id: 'bom-help', textContent: t(step ? 'ch_bom_help' : 'ch_bom_help_mv') }), el('div', { id: 'bom-host' }))
+    )
     partSec.replaceWith(box) // a plain block: a details element without its summary would show a label of its own
     if (kids.explode) {
       kids.explode.firstElementChild.textContent = t('ch_p_explode')

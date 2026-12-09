@@ -17,6 +17,8 @@ import { migratePrefs, isNewerPrefs, bgModeOf, bgColorOf, nextBgMode, withBg, de
 import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
 import { createPartTree } from './shared/part-tree-ui.js'
+import { createBomTable, createSmallFilter } from './shared/part-bom-ui.js'
+import { linesFromParts, sizesFromLines } from './shared/part-bom-core.js'
 import { PLUGIN_VERSION } from './version.js'
 import { rowsFromPaths } from './shared/part-tree-core.js'
 import * as S from './shared/tools-scene.js'
@@ -161,7 +163,7 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame(), viewState: () => viewState() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame(), viewState: () => viewState() }) // test tooling only
 
 // Heavy models are drawn at a lower resolution while the camera moves.
 const basePixelRatio = Math.min(window.devicePixelRatio || 1, 2)
@@ -1336,7 +1338,7 @@ const tree = createPartTree({
   count: $('part-count'),
   note: () => $('parts-note'),
   getRows: () => rows,
-  getPart: (k) => parts[k],
+  getPart: (k) => treeView(parts[k]),
   swatch: (r) => swatchColor(parts[r.meshes[0]]),
   // the filter looks at the name, the material's name and the color (#rrggbb) of each part
   searchText: (r) => (r.group ? r.name : `${r.name} ${parts[r.meshes[0]].matName} ${swatchColor(parts[r.meshes[0]])}`),
@@ -1345,8 +1347,10 @@ const tree = createPartTree({
   onVisible: (i, on) => {
     for (const k of rows[i].meshes) {
       parts[k].visible = on
-      parts[k].obj.visible = on
+      if (on) parts[k].sizeHidden = false // an explicit "show" wins over the size filter
+      parts[k].obj.visible = shownPart(parts[k])
     }
+    if (smallFilter) smallFilter.paint() // a tick can show a part the size filter hid: the note counts again
     invalidateExport()
     requestRender()
   },
@@ -1359,7 +1363,76 @@ const tree = createPartTree({
   isMulti: () => multiSelect
 })
 
+
+// ---- the parts table and the small-parts filter (G-S1; part-bom-ui.js, the same in both viewers) ----
+// What the person sees: their own tick AND not hidden by the size filter (`sizeHidden` is separate, so the export keeps what `visible` says).
+const shownPart = (p) => p.visible && !p.sizeHidden
+// The tree draws the effective state (a part hidden by size is dimmed and unticked like any hidden part).
+function treeView(p) {
+  return (p._tv ??= { get visible() { return shownPart(p) }, get tris() { return p.tris }, get verts() { return p.verts }, get kind() { return p.kind } })
+}
+let bomFor = null // the parts array the lines were made for
+let bomLines = null
+let bomUi = null
+let smallFilter = null
+const SIZED = new Set(['mesh', 'points']) // lines and G-code paths have no size here: the filter never hides them
+const bomBox = new THREE.Box3()
+const bomVec = new THREE.Vector3()
+function partExt(p) { // the box of the part as shown, parallel to the axes (the model viewer has no smallest box): longest edge first
+  if (!SIZED.has(p.kind)) return null
+  p.obj.updateWorldMatrix(true, false)
+  if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
+  bomBox.copy(p.obj.geometry.boundingBox).applyMatrix4(p.obj.matrixWorld)
+  if (bomBox.isEmpty()) return null
+  bomBox.getSize(bomVec)
+  const e = [bomVec.x, bomVec.y, bomVec.z]
+  return e.every(Number.isFinite) ? e.sort((a, b) => b - a) : null
+}
+function bomLinesNow() {
+  if (bomFor !== parts || !bomLines) {
+    bomFor = parts
+    bomLines = linesFromParts(parts.map((p) => ({ path: p.path, name: p.name || p.label, tris: p.tris, verts: p.verts, ext: partExt(p) })))
+  }
+  return bomLines
+}
+const bomOpen = () => !!$('bom-card') && $('bom-card').open
+function bomModelChanged() {
+  bomFor = parts
+  bomLines = null
+  if (!bomUi) return
+  for (const p of parts) p.sizeHidden = false
+  smallFilter.reset()
+  if (bomOpen() && parts.length) bomUi.render()
+}
+function initBomUi() {
+  if (!$('bom-host') || !$('small-host')) return
+  const sizeText = (l) => (l.ext ? `${fmtLen(l.ext[0])} ${unit.short}${unit.assumed ? '*' : ''}` : '')
+  bomUi = createBomTable({ t, fmt, host: $('bom-host'), getLines: () => (model ? bomLinesNow() : []), sizeText, selected: () => new Set(selectedIndices()), onSelect: (list, mode) => selectParts(list, true, mode) })
+  smallFilter = createSmallFilter({
+    t,
+    fmt: (v) => v.toLocaleString(locale === 'de' ? 'de-DE' : 'en-US', { maximumFractionDigits: 1 }),
+    host: $('small-host'),
+    sizes: () => (model ? sizesFromLines(bomLinesNow(), parts.length) : []),
+    diagonal: () => diag,
+    limitText: (v) => `${fmtLen(v)} ${unit.short}`,
+    exportNote: 'ch_small_export_mv',
+    hiddenNow: () => parts.reduce((a, p) => a + (p.sizeHidden ? 1 : 0), 0),
+    apply: (hidden) => {
+      parts.forEach((p, k) => {
+        p.sizeHidden = hidden.has(k)
+        p.obj.visible = shownPart(p)
+      })
+      if (parts.length >= 2) tree.updateVisibility()
+      requestRender()
+    }
+  })
+  $('bom-card').addEventListener('toggle', () => {
+    if (bomOpen() && model) bomUi.render()
+  })
+}
+
 function buildPartList() {
+  if (bomFor !== parts) bomModelChanged() // another file, or the tools changed the parts: the table and the size filter start again
   rows = rowsFromPaths(parts.map((p) => ({ label: p.label, named: !!p.name && p.label === p.name, path: p.path })))
   $('part-sec').hidden = parts.length < 2
   const partsOpt = $('measure-mode').querySelector('option[value="parts"]')
@@ -1375,14 +1448,19 @@ function buildPartList() {
 function setAllVisible(fn) {
   parts.forEach((p, i) => {
     p.visible = fn(p, i)
-    p.obj.visible = p.visible
+    if (p.visible) p.sizeHidden = false
+    p.obj.visible = shownPart(p)
   })
+  if (smallFilter) smallFilter.paint()
   invalidateExport()
   buildPartList()
   requestRender()
 }
 
-$('l-all').onclick = () => setAllVisible(() => true)
+$('l-all').onclick = () => {
+  if (smallFilter) smallFilter.reset() // "show all" also switches the size filter off
+  setAllVisible(() => true)
+}
 $('l-none').onclick = () => setAllVisible(() => false)
 $('l-inv').onclick = () => setAllVisible((p) => !p.visible)
 $('l-color').onclick = () => {
@@ -1438,6 +1516,7 @@ function syncSelection(scroll) {
   selected = selPrimary ? parts.findIndex((p) => p.obj === selPrimary) : -1
   refreshSelectionFrame()
   tree.updateSelection()
+  if (bomUi) bomUi.updateSelection()
   syncPartOpacity()
   if (scroll && selected >= 0) {
     const row = rows.findIndex((r) => !r.group && r.meshes[0] === selected)
@@ -1484,7 +1563,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!state.measure && parts.length < 2) return
   const r = canvas.getBoundingClientRect()
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1)), camera)
-  const meshes = parts.filter((p) => p.kind === 'mesh' && p.visible).map((p) => p.obj)
+  const meshes = parts.filter((p) => p.kind === 'mesh' && shownPart(p)).map((p) => p.obj)
   const hit = pickHit(meshes)
   if (state.measure) {
     if (hit) measure.add(hit)
@@ -1609,7 +1688,7 @@ canvas.addEventListener('dblclick', (e) => {
   if (!model || state.measure) return
   const r = canvas.getBoundingClientRect()
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1)), camera)
-  const hit = pickHit(parts.filter((p) => p.kind === 'mesh' && p.visible).map((p) => p.obj))
+  const hit = pickHit(parts.filter((p) => p.kind === 'mesh' && shownPart(p)).map((p) => p.obj))
   if (hit && !multiSelect) selectPart(parts.findIndex((p) => p.obj === hit.object), true) // choosing several: a double-click does not turn the choice into one part
   fitView()
 })
@@ -1720,7 +1799,7 @@ $('layer-travel').onchange = (e) => {
   const travel = parts.find((p) => p.label === t('gcode_part_travel'))
   if (!travel) return
   travel.visible = e.target.checked
-  travel.obj.visible = travel.visible
+  travel.obj.visible = shownPart(travel)
   invalidateExport()
   buildPartList()
   requestRender()
@@ -2989,6 +3068,7 @@ $('file-input-b').onchange = (e) => {
 new ResizeObserver(resize).observe($('stage'))
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: false, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
+initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
 const shell = initShell({ getPrefs: () => prefs, savePrefs, onLayout: resize, popovers: chrome.popovers })
 chrome.hooks.fitAll = () => resetView()
 chrome.hooks.lookFrom = (dir) => lookFrom(dir)
@@ -3035,7 +3115,7 @@ installMeasureInteraction({
   pickAt: (x, y) => {
     const r = canvas.getBoundingClientRect()
     ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -(((y - r.top) / r.height) * 2 - 1)), camera)
-    return pickHit(parts.filter((p) => p.kind === 'mesh' && p.visible).map((p) => p.obj))
+    return pickHit(parts.filter((p) => p.kind === 'mesh' && shownPart(p)).map((p) => p.obj))
   }
 })
 syncMeasureBar()
@@ -3049,7 +3129,7 @@ installErrorGuard(window, {
   }
 })
 setHasModel(false)
-exportUi = initExportUi({
+const exportCtx = {
   t,
   openExport: () => chrome.openExport(), // the export is a dialog over the view
   fmtMB,
@@ -3073,7 +3153,8 @@ exportUi = initExportUi({
   resize,
   requestRender,
   saveBytes
-})
+}
+exportUi = initExportUi(exportCtx)
 
 studioUi = initStudioUi({
   t,

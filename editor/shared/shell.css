@@ -535,3 +535,23 @@ button.mini-ic[aria-pressed="true"] { text-shadow: none; }
 body.narrow #status .st-extra { display: none; } /* under 520 px only the triangles and the zoom stay */
 .cube-focus { position: absolute; left: 0; right: 0; top: 100%; text-align: center; font-size: var(--fs-s); font-weight: 600; color: var(--fg); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); pointer-events: none; }
 #status-version { flex: none; margin-left: var(--gap-3); color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+
+/* ---- parts table and small-parts filter (G-S1, part-bom-ui.js): grid of four columns; a long table draws only the rows in view ---- */
+.small-host { margin: var(--gap-3) 0 0; }
+.small-host input[type="range"] { width: 100%; margin: 0; }
+.small-row { margin-bottom: var(--gap-1); }
+.bom-card { margin: var(--gap-3) 0 0; border-top: 1px solid var(--border); padding-top: var(--gap-2); }
+.bom-card > summary { cursor: pointer; font-size: var(--fs-s); color: var(--muted); font-weight: 600; padding: var(--gap-1) 0; user-select: none; }
+.bom-bar { justify-content: space-between; align-items: center; margin: 0 0 var(--gap-2); }
+.bom-scroll { max-height: 320px; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); scrollbar-width: thin; }
+.bom-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 3.2em minmax(0, 5em); align-items: center; gap: var(--gap-2); height: 24px; padding: 0 var(--gap-2); font-size: var(--fs-s); cursor: default; }
+.bom-head { position: sticky; top: 0; z-index: 1; background: var(--card); border-bottom: 1px solid var(--border); font-weight: 600; }
+.bom-sort { border: 0; background: transparent; padding: 0; font: inherit; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bom-row:not(.bom-head):hover { background: var(--accent); }
+.bom-row.sel { background: var(--on-soft); outline: 1px solid var(--on); outline-offset: -1px; color: var(--on-text); }
+.bom-row.some { box-shadow: inset 3px 0 0 var(--on); }
+.bom-row.cur { outline: 1px dashed var(--muted); outline-offset: -1px; }
+.bom-scroll:focus-visible { outline: 2px solid var(--orca-ring, var(--on)); outline-offset: 1px; }
+.bom-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bom-count, .bom-size { text-align: right; font-variant-numeric: tabular-nums; }
+.bom-spacer { flex: none; }
