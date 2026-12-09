@@ -7,7 +7,8 @@
 //   smallSet    the parts below a relative size (of the whole model's diagonal)
 //   linesFromParts   the Model Viewer's flat parts (with the groups above them) grouped into lines like the STEP viewer's parts list
 
-/** From this many lines on the table draws only the rows in view (measured: a plain table scrolls smoothly up to about 400 lines, janks at 2000). */
+/** From this many lines on the table draws only the rows in view. Chosen from the G-S1 spike (headless Chromium, software rendering, a plain table of
+ *  4 columns, 09.12.2026): p95 frame time while scrolling 20 ms at 400 lines, 48 ms at 2,000; in Orca and on a GPU not measured (estimate). */
 export const WINDOW_AT = 1000
 export const ROW_H = 24
 export const OVERSCAN = 8

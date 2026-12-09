@@ -163,7 +163,7 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame() }) // test tooling only
 
 // Heavy models are drawn at a lower resolution while the camera moves.
 const basePixelRatio = Math.min(window.devicePixelRatio || 1, 2)
@@ -1350,6 +1350,7 @@ const tree = createPartTree({
       if (on) parts[k].sizeHidden = false // an explicit "show" wins over the size filter
       parts[k].obj.visible = shownPart(parts[k])
     }
+    if (smallFilter) smallFilter.paint() // a tick can show a part the size filter hid: the note counts again
     invalidateExport()
     requestRender()
   },
@@ -1415,6 +1416,7 @@ function initBomUi() {
     diagonal: () => diag,
     limitText: (v) => `${fmtLen(v)} ${unit.short}`,
     exportNote: 'ch_small_export_mv',
+    hiddenNow: () => parts.reduce((a, p) => a + (p.sizeHidden ? 1 : 0), 0),
     apply: (hidden) => {
       parts.forEach((p, k) => {
         p.sizeHidden = hidden.has(k)
@@ -1449,6 +1451,7 @@ function setAllVisible(fn) {
     if (p.visible) p.sizeHidden = false
     p.obj.visible = shownPart(p)
   })
+  if (smallFilter) smallFilter.paint()
   invalidateExport()
   buildPartList()
   requestRender()
@@ -3053,7 +3056,7 @@ installErrorGuard(window, {
   }
 })
 setHasModel(false)
-exportUi = initExportUi({
+const exportCtx = {
   t,
   openExport: () => chrome.openExport(), // the export is a dialog over the view
   fmtMB,
@@ -3077,7 +3080,8 @@ exportUi = initExportUi({
   resize,
   requestRender,
   saveBytes
-})
+}
+exportUi = initExportUi(exportCtx)
 
 studioUi = initStudioUi({
   t,

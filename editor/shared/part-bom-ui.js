@@ -63,9 +63,16 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
   host.replaceChildren(search, bar, scroll, none)
 
   const rowId = (p) => `bom-r-${p}`
+  // The height the rows must fill. Before the spacers are set the box is only as high as the header, so its own height would draw too few rows
+  // (review 1136: 9 rows in a 320 px box); the cap of the box (max-height) is what it grows to, and never less than the height it has now.
+  const viewHeight = () => {
+    const cap = parseFloat(getComputedStyle(scroll).maxHeight)
+    return Math.max(scroll.clientHeight || 0, Number.isFinite(cap) && cap > 0 ? cap : 320)
+  }
   function drawRows() {
     raf = 0
-    const w = windowOf(view.length, scroll.scrollTop, scroll.clientHeight || 320)
+    const hadFocus = !!document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('bom-row') && body.contains(document.activeElement)
+    const w = windowOf(view.length, scroll.scrollTop, viewHeight())
     spacerTop.style.height = `${w.top}px`
     spacerBottom.style.height = `${w.bottom}px`
     const sel = selected()
@@ -73,7 +80,7 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
     for (let p = w.from; p < w.to; p++) {
       const l = lines[view[p]]
       const on = lineState(l, sel)
-      const row = el('div', { className: 'bom-row' + (on === 2 ? ' sel' : on === 1 ? ' some' : '') + (p === active ? ' cur' : ''), id: rowId(p), role: 'row' })
+      const row = el('div', { className: 'bom-row' + (on === 2 ? ' sel' : on === 1 ? ' some' : '') + (p === active ? ' cur' : ''), id: rowId(p), role: 'row', tabIndex: -1 })
       row.dataset.p = String(p)
       row.setAttribute('aria-selected', String(on === 2))
       row.setAttribute('aria-rowindex', String(p + 2)) // the header is row 1
@@ -88,6 +95,11 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
       frag.append(row)
     }
     body.replaceChildren(frag)
+    if (hadFocus) focusActive() // a redraw while scrolling keeps the keyboard on its row
+  }
+  function focusActive() {
+    const r = active >= 0 ? document.getElementById(rowId(active)) : null
+    if (r) r.focus({ preventScroll: true })
   }
   const schedule = () => {
     if (!raf) raf = requestAnimationFrame(drawRows)
@@ -163,7 +175,7 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
     if (top < scroll.scrollTop) scroll.scrollTop = top
     else if (top + ROW_H * 2 > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + ROW_H * 2 - scroll.clientHeight
     drawRows()
-    scroll.setAttribute('aria-activedescendant', rowId(active))
+    focusActive()
   })
 
   return {
@@ -197,9 +209,10 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
  * (`sizeHidden` per part, apart from the user's own visibility); this widget only chooses the set.
  * opts: t, fmt, host, sizes() (size per part index, null = unknown), diagonal() (of the whole model), limitText(limit) (the limit with its unit), apply(Set of part indices, percent),
  *   exportNote: the key of the sentence that says what keeps the hidden parts (the STEP viewer names its CSV, the Model Viewer has none)
- * Returns { refresh(), reset(), percent() }.
+ *   hiddenNow(): how many parts the viewer hides by size right now (a tick shows a part again; the note counts that), default: the set of the slider
+ * While the slider is off the sizes are not asked for (no work at load). Returns { refresh(), paint(), reset(), percent() }.
  */
-export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, apply, exportNote = 'ch_small_export' }) {
+export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, apply, exportNote = 'ch_small_export', hiddenNow = null }) {
   const slider = el('input', { type: 'range', id: 'small-range', min: '0', max: String(SMALL_MAX), step: String(SMALL_STEP), value: '0' })
   slider.setAttribute('aria-label', t('ch_small_label'))
   const out = el('output', { id: 'small-out', className: 'muted' })
@@ -211,18 +224,33 @@ export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, ap
   host.replaceChildren(label, slider, note)
   let hidden = new Set()
 
+  let total = 0
+  let unknown = 0
   function refresh() {
     const pct = Number(slider.value)
-    const s = sizes()
-    const known = s.filter((x) => x !== null && x !== undefined).length
-    hidden = smallSet(s, diagonal(), pct)
+    if (pct > 0) {
+      const s = sizes()
+      total = s.length
+      unknown = s.filter((x) => x === null || x === undefined).length
+      hidden = smallSet(s, diagonal(), pct)
+    } else {
+      hidden = new Set() // off: the sizes are not needed (and not worked out)
+      total = 0
+      unknown = 0
+    }
     apply(hidden, pct)
+    paint()
+  }
+  // The text beside the slider and the note under it; after a tick in the tree the viewer calls it again (the number of hidden parts changed).
+  function paint() {
+    const pct = Number(slider.value)
     const limit = (pct / 100) * diagonal()
     out.textContent = pct > 0 ? `${fmt(pct)} % ${limit > 0 ? `(${limitText(limit)})` : ''}` : t('ch_small_off')
     slider.setAttribute('aria-valuetext', out.textContent)
+    const n = hiddenNow ? hiddenNow() : hidden.size
     const parts = []
-    if (pct > 0) parts.push(t('ch_small_hidden', { n: fmt(hidden.size), total: fmt(s.length) }), t(exportNote))
-    if (pct > 0 && known < s.length) parts.push(t('ch_small_unknown', { n: fmt(s.length - known) }))
+    if (pct > 0) parts.push(t('ch_small_hidden', { n: fmt(n), total: fmt(total) }), t(exportNote))
+    if (pct > 0 && unknown > 0) parts.push(t('ch_small_unknown', { n: fmt(unknown) }))
     note.textContent = parts.join(' ')
     note.hidden = !parts.length
     note.dataset.src = 'derived'
@@ -230,8 +258,9 @@ export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, ap
   slider.addEventListener('input', refresh)
   return {
     refresh,
+    paint,
     percent: () => Number(slider.value),
-    hiddenCount: () => hidden.size,
+    hiddenCount: () => (hiddenNow ? hiddenNow() : hidden.size),
     reset() {
       slider.value = '0'
       refresh()

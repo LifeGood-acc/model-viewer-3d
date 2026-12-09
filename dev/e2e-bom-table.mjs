@@ -2,7 +2,8 @@
 // End-to-end test of the parts table and the small-parts filter (G-S1) in the 3D Model Viewer, in headless Chromium through the plugin's harness.
 //   PLAYWRIGHT_CORE=<folder of playwright-core> CHROMIUM_EXE=<chrome-headless-shell> node dev/e2e-bom-table.mjs
 // It loads a generated OBJ of 64 named parts (40 equal small "Screw" boxes, 16 "Nut" boxes, 8 large "Plate" boxes) and checks: lines and counts, the search,
-// a click that selects every part of a line, the size filter (parts hidden, the tree dimmed, the export of "only visible parts" still counts them), "Show all".
+// a click that selects every part of a line, the size filter (parts hidden, the tree dimmed, the export of "only visible parts" still has them, a tick counts), "Show all",
+// and the shared table with 6,000 lines (a window of rows that fills the box at once, the keyboard focus).
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -79,10 +80,74 @@ try {
   const off = await page.$$eval('#parts .part.off', (r) => r.length)
   check(off >= SCREWS + NUTS, `the tree dims them (${off} rows)`)
   check((await page.textContent('#bom-count')) === `3 lines, ${N} parts`, 'the table still lists every part')
+  // the export keeps them (review 1136, P2-2): the real export path of the viewer with "only visible parts" while the filter is on.
+  // A size-hidden part is not hidden for the export: counts, "exportable" and the triangles of a written STL are those of the whole model.
+  const ex = await page.evaluate(async () => {
+    const c = window.__h.exportCtx
+    const stlTris = async (only) => {
+      const r = await c.buildMesh('stl', { only, target: 'keep' })
+      const b = r instanceof ArrayBuffer ? new Uint8Array(r) : r.bytes instanceof Uint8Array ? r.bytes : r.bytes ? new Uint8Array(r.bytes) : r
+      return new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(80, true)
+    }
+    return { only: JSON.stringify(c.counts(true)), all: JSON.stringify(c.counts(false)), exportable: c.exportable(true), stlOnly: await stlTris(true), stlAll: await stlTris(false), hidden: window.__h.parts.filter((x) => x.sizeHidden).length, shown: window.__h.parts.filter((x) => x.obj.visible).length }
+  })
+  check(ex.hidden > 0 && ex.shown < N, `the filter is on while the export is checked (${ex.hidden} parts hidden by size, ${ex.shown} drawn)`)
+  check(ex.only === ex.all, `export counts with "only visible parts" are those of all parts (${ex.only} = ${ex.all})`)
+  check(ex.exportable === true, 'the export with "only visible parts" is possible')
+  check(ex.stlOnly === ex.stlAll && ex.stlAll > 0, `a written STL with "only visible parts" has every triangle (${ex.stlOnly} of ${ex.stlAll})`)
+  // a tick shows one hidden part again: the note counts one less (review 1136, P2-3)
+  const noteN = async () => Number(((await page.textContent('#small-note')).match(/^(\d+)/) || [])[1])
+  const n0 = await noteN()
+  await page.click('#parts .part.off:not(.group) input[type="checkbox"]')
+  const n1 = await noteN()
+  check(n1 === n0 - 1, `after ticking one hidden part the note says ${n1} (was ${n0})`)
   await page.click('#l-all')
   check((await page.inputValue('#small-range')) === '0', 'Show all switches the size filter off')
   check((await page.$$eval('#parts .part.off', (r) => r.length)) === 0, 'and nothing is dimmed')
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors[0] : ''}`)
+
+  // ---- a long table draws only a window of its rows (the shared module, mounted in the same page with the page's own styles)
+  const win = await page.evaluate(async () => {
+    const { createBomTable } = await import('/h/shared/part-bom-ui.js')
+    const host = document.createElement('div')
+    host.style.cssText = 'position:fixed;left:0;top:0;width:520px;z-index:99;background:var(--bg)'
+    const old = document.getElementById('bom-host') // the page's own table steps aside: the ids are the same
+    if (old) old.replaceChildren()
+    document.body.append(host)
+    const lines = Array.from({ length: 6000 }, (_, i) => ({ path: `A / ${Math.floor(i / 10)}`, name: `Part ${i}`, count: 1 + (i % 7), ext: [10 + (i % 50), 5, 5], meshes: [i] }))
+    const chosen = []
+    const ui = createBomTable({ t: (k) => k, fmt: String, host, getLines: () => lines, sizeText: (l) => `${l.ext[0]} mm`, selected: () => new Set(), onSelect: (m, mode) => chosen.push([m, mode]) })
+    ui.render()
+    const sc = host.querySelector('#bom-scroll')
+    const out = { drawn0: ui.stats().drawn, total: ui.stats().lines }
+    // review 1136, P2-1: at the first render the rows fill the box (it was 9 rows in a 320 px box)
+    const box = sc.getBoundingClientRect()
+    const drawnRows = [...document.querySelectorAll('#bom-table .bom-row:not(.bom-head)')]
+    out.lastBottom = drawnRows.length ? drawnRows[drawnRows.length - 1].getBoundingClientRect().bottom : 0
+    out.boxBottom = box.bottom
+    out.boxH = box.height
+    // the keyboard: the row it is on takes the focus (no aria-activedescendant on an element without a role)
+    sc.focus()
+    for (let k = 0; k < 3; k++) sc.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    out.focused = document.activeElement && document.activeElement.id
+    out.activedesc = sc.hasAttribute('aria-activedescendant')
+    sc.scrollTop = 24 * 3000
+    sc.dispatchEvent(new Event('scroll'))
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const names = [...host.querySelectorAll('.bom-name')].map((x) => x.textContent)
+    out.drawn1 = ui.stats().drawn
+    out.hasRow3000 = names.includes('Part 3000')
+    out.hasRow0 = names.includes('Part 0')
+    host.querySelector('.bom-row:not(.bom-head)').click()
+    out.chosen = chosen.length
+    return out
+  })
+  check(win.total === 6000 && win.drawn0 < 60, `6000 lines: only ${win.drawn0} rows are drawn at the top`)
+  check(win.drawn1 < 60 && win.hasRow3000 && !win.hasRow0, `scrolled to the middle: ${win.drawn1} rows drawn, row 3000 is there, row 0 is not`)
+  check(win.chosen === 1, 'a click on a row of the window reaches the callback')
+  check(win.boxH >= 300 && win.lastBottom >= win.boxBottom - 1, `at the first render the drawn rows fill the ${Math.round(win.boxH)} px box (last row ends at ${Math.round(win.lastBottom)}, box at ${Math.round(win.boxBottom)})`)
+  check(win.focused === 'bom-r-2' && !win.activedesc, `three arrow keys put the focus on the third row (${win.focused}), no aria-activedescendant`)
+  check(errors.length === 0, `no page errors after the window test${errors.length ? ': ' + errors[0] : ''}`)
 } finally {
   await browser.close()
   server.kill()
