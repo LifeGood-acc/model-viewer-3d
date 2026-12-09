@@ -142,6 +142,10 @@ try {
   check(/^A · /.test(heads.a) && /GLB/.test(heads.a), `the head of A names the file and its type (${heads.a})`)
   check(/^B · bracket\.stl · STL · /.test(heads.b), `the head of B names the file and its type (${heads.b})`)
   check(/nothing is scaled/.test(heads.units) || /not state/.test(heads.units), `units that differ or are guessed are marked (${heads.units})`)
+  const nums = await ev(`(() => { const d = document.getElementById('cmp-nums'); d.open = true; return { hidden: d.hidden, rows: [...document.querySelectorAll('#cmp-nums-table tr')].map((tr) => [...tr.children].map((c) => c.textContent)), note: document.getElementById('cmp-nums-note').textContent } })()`)
+  check(!nums.hidden && nums.rows.length >= 2, `the numbers of A and B are shown (${JSON.stringify(nums.rows.slice(0, 3))})`)
+  check(nums.rows.some((r) => r[0] === 'Triangles' && /^[+\u2212]|^0$/.test(r[3])) && !nums.rows.some((r) => /^Size|^Volume/.test(r[0])), 'a GLB in metres against an STL without a unit: triangles are compared, sizes and volume are not')
+  check(/not state the same unit/.test(nums.note), 'the table says why the sizes are not compared')
   const sizes = await ev(`(() => { const c = window.__h.compare, i = c.info(); const s = c.model.scale; return { size: i.size, scale: [s.x, s.y, s.z] } })()`)
   check(sizes.scale.join() === '1,1,1', 'B is not scaled')
   // the size B shows is the size of the file: the same number as a single view of that file would give
@@ -197,6 +201,7 @@ try {
   await bShown()
   await press('cmp-close-b')
   check((await ev(`window.__h.compare.hasModel === false && window.__h.compare.active === true`)), 'Close B: B is gone, the comparison stays open')
+  check(await ev(`document.getElementById('cmp-nums').hidden`), 'Close B: the numbers go with B')
   const geoAfter = await ev(`window.__h.compare.renderer.info.memory.geometries`)
   check(geoAfter <= 3, `Close B: B's geometries are not held on the GPU (${geoAfter} left, only helpers)`)
 

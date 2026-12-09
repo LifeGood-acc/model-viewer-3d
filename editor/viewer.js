@@ -34,7 +34,8 @@ import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
-import { createCompareView, createPoseLink, planCompare, unionFit, unitCompare } from './compare.js'
+import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare } from './compare.js'
+import { analyzeMesh } from './shared/mesh-tools.js'
 import { readPackage } from './threemf.js'
 import { dropBadTriangles, fbxSettings, fbxUnitName, parseXyz, plyAsciiShortfall, zipNames } from './formats.js'
 import { parseGcode } from './gcode.js'
@@ -2684,7 +2685,74 @@ function updateCompareHeads() {
   for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && u.differ)
   $('cmp-close-b').hidden = !b
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
+  updateCompareNumbers(u)
   placeCompareCube()
+}
+const CMP_ROW_TEXT = { tris: 'cmp_n_tris', parts: 'cmp_n_parts', size_x: 'cmp_n_size_x', size_y: 'cmp_n_size_y', size_z: 'cmp_n_size_z', volume: 'cmp_n_volume' }
+const CMP_NUM_MAX_TRIS = 500000 // the volume of a file is only worked out up to this many triangles (as for A's own check)
+// The volume of B in its own units: the sum over its mesh parts, only when every part is a closed mesh (else null: the row is left out, never 0).
+function measureBVolume(obj, tris) {
+  if (tris > CMP_NUM_MAX_TRIS) return null
+  obj.updateMatrixWorld(true)
+  let total = 0
+  let n = 0
+  let ok = true
+  const v = new THREE.Vector3()
+  obj.traverse((o) => {
+    if (!ok || !o.isMesh || !o.geometry) return
+    const pa = o.geometry.getAttribute('position')
+    if (!pa) return
+    if (o.isInstancedMesh && o.count !== 1) { ok = false; return } // drawn several times: not worked out here
+    const pos = new Float32Array(pa.count * 3)
+    for (let i = 0; i < pa.count; i++) {
+      v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld)
+      pos[3 * i] = v.x
+      pos[3 * i + 1] = v.y
+      pos[3 * i + 2] = v.z
+    }
+    const r = analyzeMesh(pos, o.geometry.index ? o.geometry.index.array : null)
+    if (!r.watertight || r.volume == null) { ok = false; return }
+    total += Math.abs(r.volume)
+    n++
+  })
+  return ok && n > 0 ? total : null
+}
+// The table "Numbers: A and B" under the headers: counts always, sizes and volume only when both files state the same unit. Built with textContent only.
+function updateCompareNumbers(uc) {
+  const box = $('cmp-nums')
+  const b = cmpView.info()
+  if (!model || !b || !uc) {
+    box.hidden = true
+    return
+  }
+  const a = { tris: parts.reduce((n, p) => n + p.tris, 0), parts: parts.length, size: [fileSize.x, fileSize.y, fileSize.z], volume: checkInfo && checkInfo.watertight && checkInfo.volume != null ? checkInfo.volume : null }
+  const res = compareNumbers(a, { tris: b.tris, parts: b.parts, size: b.size, volume: b.volume }, uc)
+  const f = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
+  const sign = (d) => (d > 0 ? '+' : d < 0 ? '\u2212' : '')
+  const u = uc.a
+  const fmtV = { count: (x) => fmt(x), length: (x) => `${fmtLen(x)} ${u}`, volume: (x) => F.vol(x, u) }
+  const table = $('cmp-nums-table')
+  table.replaceChildren()
+  const cols = t('cmp_nums_cols').split('|')
+  const head = document.createElement('tr')
+  for (const c of ['', ...cols]) {
+    const th = document.createElement('th')
+    th.textContent = c
+    head.append(th)
+  }
+  table.append(head)
+  for (const r of res.rows) {
+    const tr = document.createElement('tr')
+    const diff = r.delta === 0 ? '0' : `${sign(r.delta)}${fmtV[r.kind](Math.abs(r.delta))}${r.pct == null ? '' : ` (${sign(r.pct)}${f.format(Math.abs(r.pct))} %)`}`
+    for (const text of [t(CMP_ROW_TEXT[r.key]), fmtV[r.kind](r.a), fmtV[r.kind](r.b), diff]) {
+      const td = document.createElement('td')
+      td.textContent = text
+      tr.append(td)
+    }
+    table.append(tr)
+  }
+  $('cmp-nums-note').textContent = res.lengths ? t('cmp_nums_foot') : `${t('cmp_nums_nolen')} ${t('cmp_nums_foot')}`
+  box.hidden = res.rows.length === 0
 }
 // near and far for both cameras: the one range that holds both models (a tiny part next to a big one)
 function compareDepth() {
@@ -2803,7 +2871,8 @@ async function openCompareFile(fileList) {
     }
     const up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
     try {
-      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: summarizeParts(probe).tris }, boundsBox)
+      const bTris = summarizeParts(probe).tris
+      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: bTris, parts: probe.length, volume: measureBVolume(obj, bTris) }, boundsBox)
     } catch (e) {
       disposeObject(obj)
       throw plain(t(e && e.message === 'no_geometry' ? 'no_geometry' : 'bad_coords'))
@@ -3118,6 +3187,7 @@ toolsUi = initToolsUi({
   onCheck: (r) => {
     checkInfo = r.total
     buildStats(lastLoadMs)
+    if (cmpView.active) updateCompareHeads() // A's volume may arrive after B is shown
   },
   fmtLen,
   fmtVol: (v, u) => F.vol(v, u),

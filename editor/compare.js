@@ -26,6 +26,26 @@ export function unitCompare(a, b) {
   return { differ: sa !== sb, assumed: !!((a && a.assumed) || (b && b.assumed)), a: sa, b: sb }
 }
 
+// The numbers of A and B side by side. `a`, `b`: { tris, parts, size: [x, y, z], volume } (a number that could not be worked out is null or missing);
+// `uc`: unitCompare(a.unit, b.unit). Returns { rows: [{ key, kind: 'count' | 'length' | 'volume', a, b, delta (B minus A), pct (of A, or null when A is 0) }], lengths }.
+// Sizes and volume are only compared when both files state the same unit (`lengths`); with different or unknown units only the counts are compared, nothing is
+// converted. A row whose number is missing on either side is left out, never shown as 0. The sizes are the extents as drawn (x, y, z of the view).
+export function compareNumbers(a, b, uc) {
+  const rows = []
+  const add = (key, kind, x, y) => {
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+    rows.push({ key, kind, a: x, b: y, delta: y - x, pct: x !== 0 ? ((y - x) / x) * 100 : null })
+  }
+  add('tris', 'count', a && a.tris, b && b.tris)
+  add('parts', 'count', a && a.parts, b && b.parts)
+  const lengths = !!uc && !uc.differ && uc.a !== '' && uc.b !== ''
+  if (lengths) {
+    ;['x', 'y', 'z'].forEach((k, i) => add('size_' + k, 'length', a && a.size && a.size[i], b && b.size && b.size[i]))
+    add('volume', 'volume', a && a.volume, b && b.volume)
+  }
+  return { rows, lengths }
+}
+
 const EPS = 1e-9
 const same3 = (u, v) => Math.abs(u.x - v.x) < EPS && Math.abs(u.y - v.y) < EPS && Math.abs(u.z - v.z) < EPS
 export function samePose(a, b) {

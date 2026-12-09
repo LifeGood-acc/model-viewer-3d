@@ -32,3 +32,11 @@ body { --orca-ring: var(--on-text); }
 .cmp-units[hidden], .cmp-status[hidden] { display: none; }
 .cmp-tools { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); pointer-events: auto; }
 .cmp-tools [hidden] { display: none; }
+.cmp-nums { position: absolute; left: 8px; bottom: 44px; max-width: min(460px, calc(100% - 16px)); max-height: 50%; overflow: auto; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); color: var(--fg); pointer-events: auto; }
+.cmp-nums[hidden] { display: none; }
+.cmp-nums summary { cursor: pointer; }
+.cmp-nums table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.cmp-nums th { font-weight: 600; color: var(--muted); text-align: right; padding: 1px 8px; }
+.cmp-nums td { text-align: right; padding: 1px 8px; white-space: nowrap; }
+.cmp-nums th:first-child, .cmp-nums td:first-child { text-align: left; }
+.cmp-nums-note { margin: 4px 0 0; color: var(--muted); }

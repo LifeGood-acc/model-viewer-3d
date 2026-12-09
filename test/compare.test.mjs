@@ -338,3 +338,61 @@ test('dev/e2e-compare.mjs starts only Playwright Chromium: no Google Chrome, no 
   assert.ok(missing < code.indexOf('mkdtempSync(') && missing < code.indexOf("spawn('python3'"), 'it stops before a profile, a server or a browser is started')
   assert.ok(/spawn\(browser\.exe,/.test(code), 'the browser that is started is the one found')
 })
+
+// ---------- numbers A against B ----------
+import { compareNumbers } from '../editor/compare.js'
+const A1 = { tris: 1000, parts: 2, size: [10, 20, 30], volume: 6000 }
+const sameUnit = unitCompare({ short: 'mm' }, { short: 'mm' })
+const byKey = (r) => Object.fromEntries(r.rows.map((x) => [x.key, x]))
+
+test('numbers: the same unit gives counts, three sizes and the volume with B minus A and the percent of A', () => {
+  const r = compareNumbers(A1, { tris: 1030, parts: 2, size: [22, 20, 30], volume: 6480 }, sameUnit)
+  assert.equal(r.lengths, true)
+  assert.deepEqual(r.rows.map((x) => x.key), ['tris', 'parts', 'size_x', 'size_y', 'size_z', 'volume'])
+  const k = byKey(r)
+  assert.equal(k.tris.delta, 30)
+  assert.ok(Math.abs(k.tris.pct - 3) < 1e-9)
+  assert.equal(k.size_x.delta, 12)
+  assert.equal(k.size_y.delta, 0)
+  assert.ok(Math.abs(k.volume.pct - 8) < 1e-9)
+  assert.equal(k.parts.delta, 0)
+})
+
+test('numbers: different units compare only the counts, an unknown unit too, and nothing is converted', () => {
+  const b = { tris: 1500, parts: 3, size: [1, 1, 1], volume: 1 }
+  for (const uc of [unitCompare({ short: 'mm' }, { short: 'm' }), unitCompare({ short: '' }, { short: '' }), unitCompare({ short: 'mm' }, { short: '' }), null]) {
+    const r = compareNumbers(A1, b, uc)
+    assert.equal(r.lengths, false)
+    assert.deepEqual(r.rows.map((x) => x.key), ['tris', 'parts'])
+  }
+})
+
+test('numbers: a number that could not be worked out is left out, never shown as 0 (open mesh, too many triangles)', () => {
+  const r = compareNumbers(A1, { tris: 1000, parts: 2, size: [10, 20, 30], volume: null }, sameUnit)
+  assert.ok(!r.rows.some((x) => x.key === 'volume'))
+  const r2 = compareNumbers({ ...A1, volume: undefined }, { tris: 1000, parts: 2, size: [10, 20, 30], volume: 5 }, sameUnit)
+  assert.ok(!r2.rows.some((x) => x.key === 'volume'))
+  const r3 = compareNumbers({ tris: 5, size: [1, 2, 3] }, { tris: 6, size: [1, 2, 3] }, sameUnit)
+  assert.deepEqual(r3.rows.map((x) => x.key), ['tris', 'size_x', 'size_y', 'size_z'])
+  assert.deepEqual(compareNumbers(null, null, sameUnit).rows, [])
+  assert.ok(!compareNumbers({ tris: NaN }, { tris: 3 }, sameUnit).rows.length)
+})
+
+test('numbers: A with 0 gives no percent (no division by zero), equal numbers give a difference of 0', () => {
+  const r = compareNumbers({ tris: 0, size: [0, 1, 1], volume: 0 }, { tris: 10, size: [5, 1, 1], volume: 3 }, sameUnit)
+  const k = byKey(r)
+  assert.equal(k.tris.pct, null)
+  assert.equal(k.tris.delta, 10)
+  assert.equal(k.volume.pct, null)
+  assert.equal(k.size_y.delta, 0)
+  assert.equal(k.size_y.pct, 0)
+})
+
+test('numbers: the viewer feeds the table from A\'s parts and mesh check and from B\'s own numbers; the single view is not touched', () => {
+  const js = read('viewer.js')
+  assert.ok(js.includes('compareNumbers(a, {') && js.includes('measureBVolume(obj, bTris)') && js.includes('updateCompareNumbers(u)'))
+  assert.ok(js.includes('if (cmpView.active) updateCompareHeads() // A\'s volume may arrive after B is shown'))
+  for (const f of ['index.html', 'panel.html']) assert.ok(read(f).includes('id="cmp-nums"') && read(f).includes('id="cmp-nums-table"'), f)
+  assert.equal(read('index.html'), read('panel.html'))
+  assert.ok(!/innerHTML/.test(js.slice(js.indexOf('function updateCompareNumbers'), js.indexOf('// near and far for both cameras'))), 'the table is built with textContent only')
+})

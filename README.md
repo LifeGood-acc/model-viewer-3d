@@ -99,6 +99,10 @@ a note under the headers says so; the numbers are then not comparable as they st
 
 - **Cameras** are linked by default: orbiting, panning or zooming either view moves the other. Untick *Link cameras* to move them apart;
   ticking it again puts B on A's view. A view preset or *Show all* fits both models and applies to both views.
+- **Numbers A and B**: under the headers, a fold-out *Numbers: A and B* shows triangles and parts, and, when both files state the **same unit**, the three sizes (X, Y, Z
+  as drawn) and the volume, each as A, B and *B minus A* (with the percent of A). Nothing is converted: with different or unknown units only the counts are compared, and the
+  table says so. A row is **left out** where a number could not be worked out (never shown as 0): the volume needs closed meshes, up to 500,000 triangles in each file
+  (the same limit as the mesh check of A); a percent is not shown where A is 0. These are numbers, not a geometric difference of the two shapes.
 - **Memory**: B is held in memory only and never kept for the next start (A is kept as before). The size limits are the same as for one file;
   A and B together are checked against them (more than 1.5 GB in all is refused, more than 150 MB in all asks first).
 - **Releasing**: *Close B*, a second *Compare*, *Close* (the file) and closing the page give B's geometry, textures, helpers and its own
