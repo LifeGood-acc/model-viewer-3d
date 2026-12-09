@@ -513,7 +513,8 @@ button.mini-ic:hover:not(:disabled):not([aria-pressed="true"]) { background: var
 button.mini-ic[aria-pressed="true"] { text-shadow: none; }
 .parts-count { margin: var(--gap-2) 0 0; font-size: var(--fs-xs); }
 #col-l #tp-parts > #part-sec { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-#col-l #part-sec .tree-wrap { flex: 1 1 auto; min-height: 120px; }
+#col-l #part-sec .tree-wrap { flex: 1 1 auto; min-height: auto; } /* never shorter than its tool strip: with the parts table and the size filter below (G-S1) a fixed 120 px let the strip run over the slider (seen in Orca, item 1142) */
+#col-l #part-sec .tree-wrap > .parts { contain: size; min-height: 120px; } /* the list scrolls: its rows give the wrap no height, so the wrap's minimum is the strip or these 120 px */
 .card-files .card-act { display: inline-flex; align-items: center; gap: var(--gap-1); }
 .file-rows .frow { display: flex; align-items: center; gap: var(--gap-3); min-width: 0; }
 .file-rows .frow > svg.i { color: var(--muted); }
