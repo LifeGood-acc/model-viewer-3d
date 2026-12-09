@@ -144,7 +144,7 @@ try {
       const a = d[i + 3]
       if (a > 8) { n++; if (a > maxA) maxA = a }
       if (a > 200) opaque++
-      if (a > 200 && d[i] > 180 && d[i] > d[i + 2] + 80 && d[i + 1] > 60 && d[i + 1] < d[i]) orange++
+      if (a > 200 && d[i] > d[i + 2] + 50 && d[i] > d[i + 1]) orange++ // B's dark orange (OVERLAY_TINT), lit
     }
     return { n, orange, maxA, opaque }
   })()`)
@@ -190,7 +190,7 @@ try {
   const glw = await ev(`document.getElementById('gl').getBoundingClientRect().width`)
   check(Math.abs(glw - stageW) <= 1 && (await ev(`document.getElementById('gl-b').hidden`)), `overlay: one view over the whole stage (${glw} of ${stageW}), B's canvas is quiet`)
   check(await ev(`document.getElementById('shading').value === 'solid' && !document.getElementById('cmp-legend').hidden`), 'overlay: A turns grey and the legend says what the colours mean')
-  check(await ev(`window.__h.compare.overlay && window.__h.compare.model.parent.parent.parent === window.__h.scene`), 'overlay: B stands in A\'s scene (no copy)')
+  check(await ev(`window.__h.compare.overlay && window.__h.compare.model.parent.parent.parent === window.__h.modelRoot.parent && window.__h.modelRoot.parent.parent === window.__h.scene`), 'overlay: B stands in A\'s scene (no copy), under the turntable with A')
   const o1 = await px('gl', 'a')
   check(o1.n > 200 && o1.orange > 0, `overlay: orange pixels of B appear in A's view (${o1.orange} of ${o1.n})`)
   await ev(`(() => { const s = document.getElementById('cmp-sticks'); s.value = 'a'; s.dispatchEvent(new Event('change')) })()`)
@@ -218,6 +218,96 @@ try {
   check(await ev(`window.__h.compare.model.parent.parent.parent === window.__h.compare.scene`), 'overlay off: B is back in its own scene')
   const b3 = await px('gl-b', 'b')
   check(b3.n > 200, 'overlay off: B is drawn in its own view again')
+
+  // ---- review 1 (URTEIL-1137): one check per point
+  const ovOn = async (on) => { await ev(`(() => { const c = document.getElementById('cmp-overlay'); c.checked = ${on}; c.dispatchEvent(new Event('change')) })()`); await sleep(400) }
+  // point 1: at 360 px and at 1200 px nothing of the bottom of the comparison lies on anything else (numbers open, legend, B's bar, the bar)
+  const overlaps = () => ev(`(() => {
+    const els = ['cmp-nums', 'cmp-status', 'cmp-legend', 'cmp-btools'].map((id) => document.getElementById(id)).concat([document.querySelector('#cmp-dock > .cmp-tools:not(.cmp-btools)')])
+    const rs = els.filter((e) => e && !e.hidden && e.getClientRects().length).map((e) => [e.id || 'cmp-tools', e.getBoundingClientRect()])
+    const st = document.getElementById('stage').getBoundingClientRect()
+    const bad = []
+    for (let i = 0; i < rs.length; i++) {
+      const [n, r] = rs[i]
+      if (r.left < st.left - 0.5 || r.right > st.right + 0.5) bad.push(n + ' leaves the stage')
+      for (let j = i + 1; j < rs.length; j++) { const [m, q] = rs[j]; if (r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5) bad.push(n + ' / ' + m) }
+    }
+    return { n: rs.length, bad }
+  })()`)
+  await ovOn(true)
+  await ev(`document.getElementById('cmp-nums').open = true`)
+  for (const [w, hgt] of [[360, 700], [1200, 800]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: hgt, deviceScaleFactor: 1, mobile: false })
+    await sleep(500)
+    const o = await overlaps()
+    check(o.n >= 4 && o.bad.length === 0, `point 1: at ${w} px the numbers, the legend and both bars do not overlap (${o.n} shown; ${o.bad.join(', ') || 'none'})`)
+  }
+  await ev(`document.getElementById('cmp-nums').open = false`)
+  // point 3: the view kept when the panel is hidden holds A's own look, not the grey of the overlay
+  check(await ev(`window.__h.state.shading === 'solid' && window.__h.viewState().shading === 'original'`), 'point 3: the kept view says "original" while A is grey for the overlay')
+  // point 5: the turntable turns A and B together
+  const spun = await ev(`(() => {
+    const h = window.__h, sp = h.modelRoot.parent, T = h.camera.position.constructor
+    const pa = new T(), pb = new T(), qa = new T(), qb = new T()
+    let mb = null; h.compare.model.traverse((o) => { if (!mb && o.geometry) mb = o })
+    const ma = h.parts[0].obj
+    sp.updateMatrixWorld(true); ma.getWorldPosition(pa); mb.getWorldPosition(pb)
+    const keep = sp.matrix.clone(), auto = sp.matrixAutoUpdate
+    sp.matrixAutoUpdate = false; sp.matrix.makeRotationY(1.0); sp.updateMatrixWorld(true)
+    ma.getWorldPosition(qa); mb.getWorldPosition(qb)
+    sp.matrix.copy(keep); sp.matrixAutoUpdate = auto; sp.updateMatrixWorld(true)
+    const rot = (p) => p.clone().applyMatrix4(keep.clone().makeRotationY(1.0))
+    return { a: rot(pa).distanceTo(qa), b: rot(pb).distanceTo(qb), moved: pb.distanceTo(qb) }
+  })()`)
+  check(spun.a < 1e-6 && spun.b < 1e-6, `point 5: a turn of the turntable turns B exactly as A (error A ${spun.a}, B ${spun.b}; B moved ${spun.moved.toFixed(3)})`)
+  // point 6: grey and orange measured as drawn, on Orca's light and dark backgrounds (mean relative luminance of each class of pixels)
+  for (const [name, hex] of [['light', 0xeceef1], ['dark', 0x15171a]]) {
+    const m = await ev(`(async () => {
+      const h = window.__h, sc = h.scene, bg = sc.background
+      const C = h.parts[0].obj.material.color.constructor // three.js Color (A is solid grey now)
+      sc.background = new C(${hex})
+      const grab = async (hide, frame) => {
+        const v = hide.visible, cam = h.camera, p0 = cam.position.clone(), q0 = cam.quaternion.clone()
+        hide.visible = false
+        if (frame) {
+          // the same direction of view (the light comes from the camera), close enough that the model fills the view: no edge pixels mixed with the ground
+          const B3 = h.compare.box.constructor, bx = new B3().setFromObject(frame), c = bx.getCenter(p0.clone()), r = bx.getSize(p0.clone()).length() / 2
+          const dir = p0.clone().sub(h.controls.target).normalize()
+          cam.position.copy(c).addScaledVector(dir, r * 1.2); cam.lookAt(c); cam.updateMatrixWorld(true)
+        }
+        h.renderer.render(sc, h.camera)
+        cam.position.copy(p0); cam.quaternion.copy(q0); cam.updateMatrixWorld(true)
+        const url = document.getElementById('gl').toDataURL('image/png')
+        hide.visible = v
+        const img = new Image(); img.src = url; await img.decode()
+        return img
+      }
+      // each model alone, seen from the same direction and filling the view (A is small next to B in this example: drawn together, B would cover it)
+      const imgs = [await grab(h.modelRoot, h.compare.model), await grab(h.compare.model.parent.parent, h.modelRoot)]
+      sc.background = bg
+      const cv = document.getElementById('gl')
+      const data = imgs.map((img) => { const k = document.createElement('canvas'); k.width = cv.width; k.height = cv.height; const g = k.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, k.width, k.height).data })
+      const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+      const L = (d, i) => 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2])
+      const bgc = [(${hex} >> 16) & 255, (${hex} >> 8) & 255, ${hex} & 255]
+      const isBg = (d, i) => Math.abs(d[i] - bgc[0]) + Math.abs(d[i + 1] - bgc[1]) + Math.abs(d[i + 2] - bgc[2]) < 12
+      let so = 0, no = 0, sg = 0, ng = 0
+      const [dO, dG] = data // B alone (A hidden), A alone (B hidden)
+      for (let i = 0; i < dO.length; i += 4) if (dO[i + 3] >= 250 && !isBg(dO, i) && dO[i] > dO[i + 2] + 50 && dO[i] > dO[i + 1]) { so += L(dO, i); no++ }
+      for (let i = 0; i < dG.length; i += 4) if (dG[i + 3] >= 250 && !isBg(dG, i) && Math.abs(dG[i] - dG[i + 2]) < 24 && Math.abs(dG[i] - dG[i + 1]) < 24) { sg += L(dG, i); ng++ }
+      const lo = so / Math.max(1, no), lg = sg / Math.max(1, ng)
+      const c = (x, y) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+      const bgx = [(${hex} >> 16) & 255, (${hex} >> 8) & 255, ${hex} & 255].map(lin)
+      return { no, ng, og: c(lo, lg), ob: c(lo, 0.2126 * bgx[0] + 0.7152 * bgx[1] + 0.0722 * bgx[2]) }
+    })()`)
+    console.log(`MEASURE point 6, ${name} background: orange pixels ${m.no}, grey pixels ${m.ng}, orange:grey ${m.og.toFixed(2)}, orange:background ${m.ob.toFixed(2)}`)
+    check(m.no > 1000 && m.ng > 1000 && m.og >= 3 && m.ob >= 2.5, `point 6: on the ${name} background orange and grey differ in lightness as drawn (orange:grey ${m.og.toFixed(2)}, orange:background ${m.ob.toFixed(2)})`)
+  }
+  // point 2: B's camera follows A when the overlay ends (it stood still meanwhile)
+  await ev(`(() => { const h = window.__h; h.camera.position.set(h.camera.position.x * 1.3 + 0.7, h.camera.position.y * 0.8 + 0.3, h.camera.position.z * 1.1); h.controls.update(); h.controls.dispatchEvent({ type: 'change' }) })()`)
+  await ovOn(false)
+  const pz = await poses()
+  check(near(pz.a, pz.b), `point 2: after the overlay B shows A's view again (${JSON.stringify(pz)})`)
 
   // ---- the comparison ends while the overlay is on: nothing is left
   await ev(`(() => { const c = document.getElementById('cmp-overlay'); c.checked = true; c.dispatchEvent(new Event('change')) })()`)

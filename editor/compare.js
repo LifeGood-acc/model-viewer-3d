@@ -134,6 +134,23 @@ export function worldSectionPlane(axis, t, boxes, flip) {
   return { normal: n, constant: flip ? pos : -pos }
 }
 
+// The colours of the overlay. A is the viewer's "solid gray" (shared/shading.js); B's orange is dark enough to stand apart from it by lightness, not
+// only by hue (contrast at least 3:1 against the grey and against the light and dark backgrounds of Orca; test/compare-stage2.test.mjs).
+export const OVERLAY_GREY = 0xc8ccd2
+export const OVERLAY_TINT = 0xb84a00
+// WCAG contrast of two sRGB colours (0xrrggbb): (lighter + 0.05) / (darker + 0.05).
+export function contrastRatio(a, b) {
+  const lum = (c) => {
+    const ch = [(c >> 16) & 255, (c >> 8) & 255, c & 255].map((v) => {
+      const x = v / 255
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+  }
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
 export const OVERLAY_ALIGN = ['origin', 'floor']
 export const B_SHADINGS = ['original', 'solid', 'xray', 'normals']
 // Where B stands in the overlay. 'origin': no move at all (the same origin as A: the right choice for two revisions of one CAD file);
@@ -179,6 +196,7 @@ export function createCompareView(deps) {
   let look = { shading: 'original', opacity: 1 }
   let ov = null // the overlay: { scene, align, sticksOut, opacity, aBox } while B stands in A's scene
   let looks = null // the materials B owns for its looks (grey, x-ray, normals, the overlay tint)
+  const pointLooks = new Map() // the orange of points in the overlay, one per point size and size rule
   const fileSize = new THREE.Vector3()
   const onLost = (e) => {
     e.preventDefault()
@@ -265,13 +283,22 @@ export function createCompareView(deps) {
       solid: new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.9, metalness: 0 }),
       xray: new THREE.MeshBasicMaterial({ color: 0x6fa8dc, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }),
       normals: new THREE.MeshNormalMaterial(),
-      tint: new THREE.MeshStandardMaterial({ color: 0xe8872a, roughness: 0.8, metalness: 0, side: THREE.DoubleSide })
+      tint: new THREE.MeshStandardMaterial({ color: OVERLAY_TINT, roughness: 0.8, metalness: 0, side: THREE.DoubleSide }),
+      tintPoints: null, // made per size: points keep their own size in the overlay
+      tintLine: new THREE.LineBasicMaterial({ color: OVERLAY_TINT })
     }
     return looks
   }
+  function pointTint(o) {
+    const key = `${o.size}|${o.sizeAttenuation}`
+    if (!pointLooks.has(key)) pointLooks.set(key, new THREE.PointsMaterial({ color: OVERLAY_TINT, size: o.size, sizeAttenuation: o.sizeAttenuation }))
+    return pointLooks.get(key)
+  }
   function disposeLooks() {
     if (!looks) return
-    for (const m of Object.values(looks)) m.dispose()
+    for (const m of Object.values(looks)) if (m) m.dispose()
+    for (const m of pointLooks.values()) m.dispose()
+    pointLooks.clear()
     looks = null
   }
   // Draws B as `look` and `clip` say: its own materials (or a grey, x-ray or normals look; in the overlay the orange tint) at the chosen opacity,
@@ -286,7 +313,8 @@ export function createCompareView(deps) {
     for (const mesh of meshesOf(model)) {
       if (mesh.userData.cmpOrig === undefined) mesh.userData.cmpOrig = mesh.material
       const orig = mesh.userData.cmpOrig
-      const use = mesh.isMesh && kind !== 'original' ? L[kind] : orig
+      let use = mesh.isMesh && kind !== 'original' ? L[kind] : orig
+      if (kind === 'tint' && !mesh.isMesh) use = mesh.isPoints ? pointTint(Array.isArray(orig) ? orig[0] : orig) : L.tintLine // the legend says "B orange": points and lines too
       mesh.material = use
       for (const m of Array.isArray(use) ? use : [use]) {
         if (m.userData.cmpBase === undefined) m.userData.cmpBase = { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, po: m.polygonOffset, pf: m.polygonOffsetFactor, pu: m.polygonOffsetUnits }

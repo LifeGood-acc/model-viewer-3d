@@ -161,7 +161,7 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get compare() { return cmpView }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame(), viewState: () => viewState() }) // test tooling only
 
 // Heavy models are drawn at a lower resolution while the camera moves.
 const basePixelRatio = Math.min(window.devicePixelRatio || 1, 2)
@@ -2204,7 +2204,7 @@ async function rememberFile(name, bytes, type) {
 }
 let viewTimer = 0
 function viewState() {
-  return { pos: camera.position.toArray(), target: controls.target.toArray(), up: state.up, wire: state.wire, grid: state.grid, axes: state.axes, box: state.box, over: state.over, back: state.back, shading: state.shading, opacity: state.opacity, pointSize: state.pointSize }
+  return { pos: camera.position.toArray(), target: controls.target.toArray(), up: state.up, wire: state.wire, grid: state.grid, axes: state.axes, box: state.box, over: state.over, back: state.back, shading: cmpView.overlay && cmp.savedShading !== undefined ? cmp.savedShading : state.shading /* the grey of the overlay is not A's look */, opacity: state.opacity, pointSize: state.pointSize }
 }
 function scheduleViewSave() {
   if (!keptMeta) return
@@ -2942,12 +2942,13 @@ function setOverlay(on) {
     state.shading = 'solid'
     $('shading').value = 'solid'
     applyMaterials()
-    cmpView.overlayOn(scene, { align: $('cmp-align').value, sticksOut: $('cmp-sticks').value, opacity: Number($('cmp-opacity').value) / 100, aBox: boundsBox })
+    cmpView.overlayOn(spinRoot, { align: $('cmp-align').value, sticksOut: $('cmp-sticks').value, opacity: Number($('cmp-opacity').value) / 100, aBox: boundsBox })
     stage.classList.add('cmp-overlay')
     $('cmp-overlay').checked = true
     $('cmp-shading').disabled = true
   } else {
     cmpView.overlayOff(boundsBox)
+    if (cmp.linked) cmpLink.force() // B's camera stood still during the overlay: it takes A's view now
     stage.classList.remove('cmp-overlay')
     $('cmp-overlay').checked = false
     $('cmp-shading').disabled = false

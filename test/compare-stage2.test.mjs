@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import * as THREE from '../editor/vendor/three.module.js'
-import { cleanLook, createCompareView, overlayOffset, overlayOffsetFor, placeBeside, unionFit, worldSectionPlane } from '../editor/compare.js'
+import { cleanLook, contrastRatio, createCompareView, OVERLAY_GREY, OVERLAY_TINT, overlayOffset, overlayOffsetFor, placeBeside, unionFit, worldSectionPlane } from '../editor/compare.js'
 import { clipPlane, niceStep, STRINGS } from '../editor/lib.js'
+import { ORCA_BG } from '../editor/shared/prefs-core.js'
 
 const editor = join(dirname(fileURLToPath(import.meta.url)), '..', 'editor')
 const read = (f) => readFileSync(join(editor, f), 'utf8')
@@ -193,7 +194,7 @@ test('overlay: B stands in A\'s scene (the same objects), its own canvas is quie
   assert.equal(canvas.hidden, true)
   assert.ok(view.overlay)
   assert.deepEqual(placement.position.toArray(), [0, 0, 0], 'the same origin: nothing moved')
-  assert.equal(b.mesh.material.color.getHex(), 0xe8872a, 'B is orange')
+  assert.equal(b.mesh.material.color.getHex(), OVERLAY_TINT, 'B is orange')
   assert.equal(b.mesh.material.polygonOffset, true)
   assert.ok(Math.abs(b.mesh.material.opacity - 0.5) < 1e-9)
   const before = log.rendered
@@ -245,7 +246,7 @@ test('overlay: a B that is replaced while the overlay is on stays in A\'s scene,
   view.setModel(next.obj, meta(), aBox)
   assert.equal(next.obj.parent.parent.parent, aScene)
   assert.deepEqual(next.obj.parent.parent.position.toArray(), [0, 0, 0])
-  assert.equal(next.mesh.material.color.getHex(), 0xe8872a)
+  assert.equal(next.mesh.material.color.getHex(), OVERLAY_TINT)
   view.end()
 })
 
@@ -292,4 +293,44 @@ test('the viewer wires stage 2: one plane for both, the overlay takes A grey and
 test('unionFit still gives the box around several boxes (the fit of a preset with the overlay)', () => {
   const f = unionFit([aBox, { min: { x: 0, y: 0, z: 0 }, max: { x: 4, y: 1, z: 1 } }])
   assert.deepEqual(f.center, [1.5, 1, 0])
+})
+
+// ---------- review 1 (URTEIL-1137): one test per point ----------
+test('review 1, point 4: points and lines of B are orange in the overlay too (the legend says "B orange"), and get their own back after it', () => {
+  const { view } = harness()
+  view.open()
+  const g = new THREE.Group()
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1], 3))
+  const pm = new THREE.PointsMaterial({ size: 3, color: 0x00ff00 })
+  const lm = new THREE.LineBasicMaterial({ color: 0x0000ff })
+  g.add(new THREE.Points(geo, pm), new THREE.Line(geo.clone(), lm))
+  view.setModel(g, meta(), aBox)
+  view.overlayOn(new THREE.Scene(), { aBox })
+  const [pts, line] = g.children
+  assert.equal(pts.material.color.getHex(), OVERLAY_TINT, 'points orange')
+  assert.equal(pts.material.size, 3, 'points keep their size')
+  assert.equal(line.material.color.getHex(), OVERLAY_TINT, 'lines orange')
+  view.overlayOff(aBox)
+  assert.equal(pts.material, pm)
+  assert.equal(line.material, lm)
+  view.end()
+})
+
+test('review 1, point 6: grey A and orange B differ by lightness (at least 3:1), and orange stands out on Orca\'s light and dark backgrounds and on white', () => {
+  const shading = readFileSync(join(editor, 'shared', 'shading.js'), 'utf8')
+  assert.ok(shading.includes('color: 0x' + OVERLAY_GREY.toString(16)), 'OVERLAY_GREY is the solid gray A turns to')
+  const hex = (s) => parseInt(s.slice(1), 16)
+  const pairs = { grey: OVERLAY_GREY, light: hex(ORCA_BG.light), dark: hex(ORCA_BG.dark), white: 0xffffff }
+  for (const [name, c] of Object.entries(pairs)) assert.ok(contrastRatio(OVERLAY_TINT, c) >= 3, `orange against ${name}: ${contrastRatio(OVERLAY_TINT, c).toFixed(2)}`)
+  assert.ok(contrastRatio(0xe8872a, OVERLAY_GREY) < 3, 'the orange of the first version was too close to the grey (1.64:1)')
+  assert.ok(Math.abs(contrastRatio(0xffffff, 0x000000) - 21) < 1e-9)
+})
+
+test('review 1, points 2, 3 and 5: the viewer gives B the view of A after the overlay, keeps the own look of A in the kept view, and puts B on the turntable', () => {
+  const js = read('viewer.js')
+  const off = js.slice(js.indexOf('cmpView.overlayOff(boundsBox)'), js.indexOf('cmpView.overlayOff(boundsBox)') + 200)
+  assert.ok(/if \(cmp\.linked\) cmpLink\.force\(\)/.test(off), 'point 2: linked again after the overlay, B takes A\'s camera')
+  const vs = js.slice(js.indexOf('function viewState() {'), js.indexOf('function scheduleViewSave()'))
+  assert.ok(vs.includes('cmpView.overlay && cmp.savedShading !== undefined ? cmp.savedShading : state.shading'), 'point 3: the grey of the overlay is not kept as A\'s shading')
+  assert.ok(js.includes('cmpView.overlayOn(spinRoot, {'), 'point 5: B hangs under the turntable with A')
 })

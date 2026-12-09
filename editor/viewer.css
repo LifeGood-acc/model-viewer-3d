@@ -35,7 +35,12 @@ body { --orca-ring: var(--on-text); }
 .cmp-nums { position: absolute; left: 8px; bottom: 44px; max-width: min(460px, calc(100% - 16px)); max-height: 50%; overflow: auto; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); color: var(--fg); pointer-events: auto; }
 .cmp-nums[hidden] { display: none; }
 #stage.cmp-on.cmp-overlay #gl { right: 0; width: 100%; } /* the overlay: one view, B stands in A's scene */
-.cmp-btools { bottom: 44px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); }
+/* the bottom of the comparison is one column (numbers, status, legend, B's bar, the bar), so nothing lies on top of anything at any width */
+.cmp-dock { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.cmp-dock > * { position: static !important; transform: none !important; max-width: 100%; box-sizing: border-box; }
+.cmp-dock > .cmp-nums { align-self: flex-start; max-height: 30vh; }
+.cmp-dock > .cmp-status, .cmp-dock > .cmp-legend { align-self: stretch; text-align: center; }
+.cmp-btools { flex-wrap: wrap; justify-content: center; }
 .cmp-btools label { display: inline-flex; gap: 4px; align-items: center; }
 .cmp-legend { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 2px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); color: var(--fg); max-width: calc(100% - 16px); }
 .cmp-legend[hidden], .cmp-btools[hidden] { display: none; }

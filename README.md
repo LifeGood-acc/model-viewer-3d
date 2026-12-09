@@ -113,7 +113,10 @@ a note under the headers says so; the numbers are then not comparable as they st
     box as before.
   - *B shading* and *B opacity* (bar under the views): original, solid gray, x-ray or normals, 5 to 100 %. They change B only; A keeps its own Appearance
     settings. The studio look stays out of B (it would need a second shadow map).
-  - *Overlay*: B is drawn inside A's scene (the same objects, no copy) with A's camera: A solid grey, B orange at the chosen opacity. *Same origin* moves
+  - *Overlay*: B is drawn inside A's scene (the same objects, no copy) with A's camera: A solid grey, B dark orange at the chosen opacity (meshes, points and
+    lines alike). The orange differs from the grey by lightness, not only by hue: 3.24:1 as colours, about 3.2:1 as drawn with the lights on Orca's light and dark
+    backgrounds (`dev/e2e-compare2.mjs`); against Orca's dark background the drawn orange reaches about 2.9:1. B turns with A on the studio turntable. When the overlay
+    ends, B takes A's camera again (if the cameras are linked). *Same origin* moves
     nothing (right for two revisions of one CAD file); *Floor and middle* uses the same move as beside A (for files with different origins, e.g. scans). The
     second choice, *Show what B adds* or *Show what A has beyond B*, decides which side wins where surfaces lie exactly on each other: with the first, grey is A
     (or equal) and orange is B beyond A; with the second, orange is B (or equal) and grey is A beyond B. A legend says which. It is a visual marking, not a
