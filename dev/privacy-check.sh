@@ -23,7 +23,11 @@ words=''
 [ -f dev/privacy-words.local ] && words=$(grep -v '^[[:space:]]*\(#\|$\)' dev/privacy-words.local | paste -sd'|' -)
 
 # the publisher account name is meant to be public, and Emscripten's virtual home is a fixed string of the converter: take both out before the search
-strip_public() { sed -e 's#/home/web_user#EMSCRIPTEN_HOME#g' -e 's/LifeGood-acc/PUBLISHER/g' -e 's/lifegood-acc/PUBLISHER/g'; }
+# The one publishing identity (owner's decision, 10.12.2026) and branch names under the publisher's name are public too: exactly this author
+# line, and the name with a slash only where it is a ref (refs/heads|tags|remotes/<remote>/<name>/…, or a merge message "branch '<name>/…'"
+# or "into <name>/…"). Every other name, address or use of the word still counts.
+strip_public() { sed -e 's#/home/web_user#EMSCRIPTEN_HOME#g' -e 's/L[i]feGood <278775939+L[i]feGood-acc@users\.noreply\.github\.com>/PUBLISHER_IDENTITY/g' -e 's/L[i]feGood-acc/PUBLISHER/g' -e 's/l[i]fegood-acc/PUBLISHER/g' \
+  | sed -E -e 's#(refs/(heads|tags|remotes/[A-Za-z0-9._-]+)/)L[i]feGood/#\1PUBLISHER_BRANCH/#g' -e "s#(branch '(origin/)?)L[i]feGood/#\\1PUBLISHER_BRANCH/#g" -e 's#( into )L[i]feGood/#\1PUBLISHER_BRANCH/#g'; }
 
 report() { # $1 = label, stdin = findings
   n=$(wc -l < "$tmp/f"); if [ "$n" -gt 0 ]; then echo "FINDINGS ($1): $n"; head -20 "$tmp/f" | cut -c1-200; found=$((found + n)); else echo "ok: $1"; fi
@@ -57,10 +61,10 @@ report "history ($(git rev-list --all --count) commits, $(git for-each-ref refs/
 # 3) identities, ref names, tag messages
 : > "$tmp/f"
 git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u > "$tmp/ids"
-grep -vE '^[A-Za-z0-9 .-]+ contributors <[^ ]*(noreply|invalid\.example)[^ ]*>$' "$tmp/ids" | sed 's/^/identity not neutral: /' >> "$tmp/f"
+grep -vE '^[A-Za-z0-9 .-]+ contributors <[^ ]*(noreply|invalid\.example)[^ ]*>$' "$tmp/ids" | grep -vxE 'L[i]feGood <278775939\+L[i]feGood-acc@users\.noreply\.github\.com>' | sed 's/^/identity not allowed: /' >> "$tmp/f"
 git for-each-ref --format='%(refname) %(taggername) %(taggeremail)' | scan_stream | sed 's/^/ref: /' >> "$tmp/f"
 git config --local --get-regexp '^(user|remote)\.' 2>/dev/null | grep -aE 'remote\..*url|user\.email' | grep -aviE "$mail_ok|github\.com[/:]LifeGood-acc/" | sed 's/^/local git config: /' >> "$tmp/f"
-report "identities (author and committer neutral \"... contributors\" noreply) and ref names"
+report "identities (author and committer: neutral \"... contributors\" noreply or exactly the publishing identity) and ref names"
 
 # 4) image metadata
 : > "$tmp/f"
