@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.38.0
+
+Release notes (short):
+
+- **Compare two files (A and B).** *Compare* next to *More* opens a second file beside the open one: two views side by side with linked cameras, both at their real size (nothing is scaled). A fold-out table compares triangles, parts and, with the same unit, sizes and volume (B minus A).
+- **Compare, stage 2.** The section cuts A and B at the same place; B gets its own shading and opacity; *Overlay* draws B in A's scene (A grey, B orange) with a legend, so you see what sticks out.
+- **Parts table and small-parts filter** (Parts tab, the same as in STEP Viewer 3D 0.36.0). Equal parts are one line with quantity and size; search, sort and *Select matches*. *Hide small parts* hides small meshes and point clouds in the view only; the table and every export keep all parts.
+- **Fixed:** with the parts table open, the part tree's tool strip no longer runs over *Hide small parts*.
+- B stays in memory only and is never stored. No new permission, library or network access (`sandboxed-ui`, no capabilities). The single view is unchanged while the comparison is off.
+
+Details:
 
 - **Compare (stage 2)**: the section now cuts A and B at the same place (one world plane; the slider covers both while B is shown); B has its own shading (original, solid gray, x-ray, normals) and opacity; an *Overlay* draws B inside A's scene (A grey, B orange, same origin or floor and middle, a choice which side shows where surfaces coincide) with a legend. Nothing is scaled or aligned automatically; the limits (one origin, one unit) are in the README and in the overlay's tooltip. Tests: `test/compare-stage2.test.mjs`, `dev/e2e-compare2.mjs`. Single view unchanged.
 - **Compare (stage 2), review 1**: the bottom of the comparison is one column (no overlap at 360 px); B takes A's camera after the overlay; the kept view never stores the overlay's grey as A's look; points and lines of B are orange in the overlay too; B turns with A on the turntable; a darker orange (#b84a00, 3.24:1 against the grey).
@@ -11,7 +21,7 @@
 - **Compare (stage 1)**: the *Compare* button next to *More* shows a second file (B) beside the open one (A), each in its own view with its own three.js scene, side by side (no slider). B is chosen with *Choose B…* or dropped on the right half. The cameras are linked (untick *Link cameras* to move them apart; ticking it again puts B on A's view). Both models keep their real size: nothing is scaled, B is only moved onto A's floor and middle; when the two files give different units (or one does not say) a note under the file names says so.
 - **Compare: numbers A and B**: a fold-out table under the headers shows triangles, parts and, with the same stated unit, sizes X/Y/Z and volume as A, B and B minus A (percent of A). Different or unknown units compare only the counts; a number that cannot be worked out is left out, never 0. New pure function `compareNumbers` in `editor/compare.js`; B's volume is worked out once when B is loaded (closed meshes, up to 500,000 triangles). Tests: `test/compare.test.mjs`, `dev/e2e-compare.mjs`.
 - B lives in memory only: it is never written to the kept-file store (A is kept as before). The one-file limits are unchanged (`GATE_BYTES`, `HARD_MAX_BYTES`); the sum of A and B is checked against the same two values (above the hard limit B is refused, above the gate you are asked). *Close B*, *Compare* again, *Close* and closing the page give B's geometry, textures, helpers, second renderer and its WebGL context back; replacing B releases the old file before the new one is decoded.
-- The single view is unchanged while the comparison is off (no second renderer, no extra work per frame). Stage 1 limits: B shows its original materials (no studio look, shading, section, animation, splat renderer, measuring or export; those stay with A), and a .gltf with separate files, a USDZ file or a splat renderer file cannot be B in full.
+- The single view is unchanged while the comparison is off (no second renderer, no extra work per frame). Limits: since stage 2, B has the section, its own shading and opacity and the overlay; the studio look, animation, the splat renderer, measuring and export stay with A, and a .gltf with separate files, a USDZ file or a splat renderer file cannot be B in full.
 - Tests: `test/compare.test.mjs` (combined limit, release of B, link of the cameras, real size, single view untouched, strings); `dev/e2e-compare.mjs` (browser: starts only Playwright Chromium, never Google Chrome or a running session; without it the script stops with status 1, no install, no fallback).
 
 ## 0.37.1
