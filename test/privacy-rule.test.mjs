@@ -49,3 +49,13 @@ test('the name stays a private word everywhere else: in a file, a commit message
   assert.equal(check({ branch: OTHER + '/feature' }).code, 1)
   assert.equal(check({ branch: 'x' + P + '/feature' }).code, 1)
 })
+
+// review 1151 P2-1: the branch rules of the publisher's name hold only for Git metadata (ref names and "Merge …" lines of commit messages).
+// Before, " into <name>/" and "branch '<name>/" were let through everywhere: in a file, in a diff and in any line of a commit message.
+test('a branch-like use of the name in a file or in a commit message that is not a merge line is a finding', () => {
+  assert.equal(check({ text: `copied into ${P}/private-notes\n` }).code, 1)
+  assert.equal(check({ text: `Merge branch '${P}/private-notes' into main\n` }).code, 1)
+  assert.equal(check({ text: `see refs/heads/${P}/private-notes\n` }).code, 1)
+  assert.equal(check({ message: `Notes copied into ${P}/private-notes` }).code, 1)
+  assert.equal(check({ message: `Take the branch '${P}/private-notes'` }).code, 1)
+})

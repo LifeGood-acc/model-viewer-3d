@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Developer tools only: the privacy check (`dev/privacy-check.sh`) lets branch names under the publisher's name through only in Git metadata (ref names and the merge lines of commit messages), no longer in file contents, diffs or other lines of a commit message; `test/privacy-rule.test.mjs` has counter-probes for this. No change for users.
+
 ## 0.38.0
 
 Release notes (short):
