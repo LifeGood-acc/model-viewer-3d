@@ -93,5 +93,14 @@ PY
 done
 report "image metadata"
 
+# 5) public texts are English (owner's decision, 10.12.2026): README, CHANGELOG, docs, manifest and the comments of the shipped code,
+# never a German sentence (German interface terms only quoted in italics). The rules are in dev/english-check.mjs; a copy of this script
+# without that file (the throw-away repositories of test/privacy-rule.test.mjs) skips this step, test/english-text.test.mjs makes sure it is here.
+: > "$tmp/f"
+if [ -f dev/english-check.mjs ]; then
+  node dev/english-check.mjs 2>&1 | grep -v '^ENGLISH CHECK ' >> "$tmp/f"
+  report "public texts in English (dev/english-check.mjs)"
+fi
+
 if [ "$found" -gt 0 ]; then echo "PRIVACY CHECK FAILED: $found finding(s)"; exit 1; fi
 echo "PRIVACY CHECK PASSED: 0 findings"
