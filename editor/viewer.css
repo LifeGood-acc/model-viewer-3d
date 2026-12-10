@@ -7,6 +7,7 @@
   --on-soft-light: rgba(37, 99, 235, .11);
   --on-soft-dark: rgba(108, 151, 249, .16);
   --accent: color-mix(in srgb, var(--plugin) 8%, var(--card));
+  --cmp-warn: #d97706; /* the edge of a comparison header and of the unit note when the units differ */
 }
 
 /* Scope the keyboard ring to the viewer, including the canvas and part tree. */
@@ -26,8 +27,8 @@ body { --orca-ring: var(--on-text); }
 .cmp { position: absolute; inset: 0; pointer-events: none; font-size: 12px; }
 .cmp-heads { display: flex; }
 .cmp-head { flex: 1 1 50%; min-width: 0; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); background: color-mix(in srgb, var(--bg) 78%, transparent); }
-.cmp-head.warn { box-shadow: inset 0 -2px 0 #d97706; }
-.cmp-units, .cmp-status { position: absolute; left: 8px; right: 8px; top: 30px; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid #d97706; color: var(--fg); text-align: center; }
+.cmp-head.warn { box-shadow: inset 0 -2px 0 var(--cmp-warn); }
+.cmp-units, .cmp-status { position: absolute; left: 8px; right: 8px; top: 30px; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--cmp-warn); color: var(--fg); text-align: center; }
 .cmp-status { top: auto; bottom: 44px; border-color: var(--border); }
 .cmp-units[hidden], .cmp-status[hidden] { display: none; }
 .cmp-tools { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); pointer-events: auto; }
