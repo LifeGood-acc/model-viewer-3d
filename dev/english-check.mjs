@@ -4,7 +4,7 @@
 //   node dev/english-check.mjs          exit 0 = no German sentence found, exit 1 = findings (listed as file:line: text)
 //
 // Looked at: every tracked Markdown file (README, CHANGELOG, docs/ and the rest), the text fields of orca-plugin.json and
-// package.json, and the comments of the shipped code under editor/ (not the strings: the German interface is the translation).
+// package.json, and the comments of the shipped code under editor/ and tools/ (not the strings: the German interface is the translation).
 // Not looked at: the interface's translation files (editor/shared/*-strings.js, editor/src/strings*.js), the German entries of the
 // language tables, recipe templates, vendored third-party files (editor/vendor/, licenses/, THIRD_PARTY_NOTICES.md) and node_modules.
 // A German interface term may be quoted in italics (*Stückliste speichern (CSV)*) or as `code`; such spans are taken out first.
@@ -41,9 +41,15 @@ export function germanReason(line) {
   const t = stripAllowed(line);
   if (/[äöüÄÖÜß]/.test(t)) return 'umlaut or ß';
   if (t.includes('„')) return 'German quote mark';
-  const hits = new Set();
-  for (const w of t.toLowerCase().match(/[a-zäöüß]+/g) || []) if (WORD_SET.has(w)) hits.add(w);
-  return hits.size >= 2 ? `German words: ${[...hits].join(', ')}` : '';
+  const words = (s) => { const hits = new Set(); for (const w of s.toLowerCase().match(/[a-zäöüß]+/g) || []) if (WORD_SET.has(w)) hits.add(w); return hits; };
+  const hits = words(t);
+  if (hits.size >= 2) return `German words: ${[...hits].join(', ')}`;
+  // an italic quote is for an interface term, never for a whole German sentence
+  for (const m of line.matchAll(/(?:^|[^*\w])\*([^*\s][^*]*?)\*(?![*\w])|(?:^|[^_\w])_([^_\s][^_]*?)_(?![_\w])/g)) {
+    const q = words(m[1] ?? m[2]);
+    if (q.size >= 2) return `German sentence in italics: ${[...q].join(', ')}`;
+  }
+  return '';
 }
 
 /** The lines of prose in a Markdown text (fenced code blocks skipped), as [lineNumber, text]. */
@@ -82,7 +88,7 @@ export function kindOf(file) {
   if (SKIP.test(file)) return null;
   if (/\.md$/i.test(file)) return 'md';
   if (file === 'orca-plugin.json' || file === 'package.json') return 'json';
-  if (/^editor\/.*\.(m?js|css|html)$/.test(file)) return 'comments';
+  if (/^(editor|tools)\/.*\.(m?js|css|html)$/.test(file)) return 'comments';
   return null;
 }
 

@@ -36,6 +36,7 @@ test('the rule: German sentences are found, English with quoted German interface
   assert.ok(germanReason('Das Plugin arbeitet offline und braucht keine Rechte.'), 'German without umlauts')
   assert.ok(germanReason('its German word is „Vergleich“: before'), 'German quote mark')
   assert.ok(germanReason('the button "Schräg" in the menu'), 'a German term in plain quotes, not italics')
+  assert.ok(germanReason('*Das Plugin arbeitet offline und braucht keine Rechte.*'), 'a whole German sentence in italics (review 1157)')
   // English
   assert.equal(germanReason('*Save parts list (CSV)* in the *Model* card saves assembly path, part name and quantity.'), '')
   assert.equal(germanReason('- **"Diagonal"** instead of *Schräg* (German interface): the button.'), '')
@@ -46,8 +47,13 @@ test('the rule: German sentences are found, English with quoted German interface
 
 test('which files are looked at: prose and shipped comments, never the translation or vendored files', () => {
   for (const f of ['README.md', 'CHANGELOG.md', 'docs/REPOSITORY.md', 'orca-plugin.json', 'package.json', 'editor/lib.js']) assert.ok(kindOf(f), f)
-  for (const f of ['editor/shared/chrome-strings.js', 'editor/src/strings.js', 'editor/src/strings-edition.js', 'editor/vendor/three/three.module.js',
+  for (const f of ['editor/shared/chrome-strings.js', 'editor/src/strings.js', 'editor/src/strings-edition.js',
     'licenses/LGPL-2.1.txt', 'THIRD_PARTY_NOTICES.md', 'node_modules/x/README.md', 'test/lib.test.mjs']) assert.equal(kindOf(f), null, f)
+  // every vendored file of this repository (read from Git, so that no path of another repository is named here)
+  const vendored = execFileSync('git', ['ls-files', 'editor/vendor'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
+  assert.ok(vendored.length > 0)
+  for (const f of vendored) assert.equal(kindOf(f), null, f)
+  assert.equal(kindOf('tools/x.mjs'), 'comments')
   // in shipped code only comments count: a German string of the language table passes, a German comment does not
   assert.deepEqual(checkText('editor/x.js', "const de = { surface: 'Fläche wird gezeigt und bleibt' }\n"), [])
   assert.equal(checkText('editor/x.js', '// Werte nach der Tabelle, übermittelt am Montag\nconst a = 1\n').length, 1)
