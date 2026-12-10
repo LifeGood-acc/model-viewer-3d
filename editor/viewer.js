@@ -3069,6 +3069,7 @@ new ResizeObserver(resize).observe($('stage'))
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: false, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
 initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
+$('b-measure').parentNode.appendChild($('b-compare')) // Compare is a tool: it lives in the tools group (after Export), so a new layout of the bar puts it back there and not behind More, and it takes the group's narrow gap
 const shell = initShell({ getPrefs: () => prefs, savePrefs, onLayout: resize, popovers: chrome.popovers })
 chrome.hooks.fitAll = () => resetView()
 chrome.hooks.lookFrom = (dir) => lookFrom(dir)

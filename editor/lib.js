@@ -385,7 +385,7 @@ export const STRINGS = {
     tip_preset: 'Blick wählen (Tasten 1 bis 8, R zeigt alles)',
     measure: 'Messen',
     tip_measure: 'Abstand zwischen zwei Punkten auf der Oberfläche messen (M)',
-    compare: 'Vergleichen',
+    compare: 'Vergleich',
     tip_compare: 'A mit einer zweiten Datei B nebeneinander vergleichen',
     cmp_canvas_label: 'Zweite 3D-Ansicht (B) des Vergleichs',
     cmp_link: 'Kameras koppeln',

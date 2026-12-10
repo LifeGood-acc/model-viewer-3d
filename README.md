@@ -9,7 +9,7 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
 ## 3D-Modelle ansehen
 
-Öffne eine unterstützte 3D-Datei in Orca, um sie zu drehen, zu vergrößern und zu vermessen. Bei Modellen mit mehreren Teilen kannst du einzelne Teile auswählen, einfärben oder ausblenden. Oberflächen, Drahtgitter, Texturen und Schnitte helfen dir, das Modell genauer zu prüfen. Mit „Vergleichen“ legst du eine zweite Datei (B) neben die geöffnete (A): zwei Ansichten nebeneinander mit gekoppelten Kameras, ohne Skalierung. Exportiere bei Bedarf ein Bild oder eine 3D-Kopie. Die Originaldatei bleibt unverändert. Das Plugin arbeitet offline und benötigt keine Berechtigungen.
+Öffne eine unterstützte 3D-Datei in Orca, um sie zu drehen, zu vergrößern und zu vermessen. Bei Modellen mit mehreren Teilen kannst du einzelne Teile auswählen, einfärben oder ausblenden. Oberflächen, Drahtgitter, Texturen und Schnitte helfen dir, das Modell genauer zu prüfen. Mit „Vergleich“ legst du eine zweite Datei (B) neben die geöffnete (A): zwei Ansichten nebeneinander mit gekoppelten Kameras, ohne Skalierung. Exportiere bei Bedarf ein Bild oder eine 3D-Kopie. Die Originaldatei bleibt unverändert. Das Plugin arbeitet offline und benötigt keine Berechtigungen.
 
 ## Formats
 
@@ -91,7 +91,7 @@ levels `orca plugin logs` keeps, so the state line is a `console.warn`.
 
 ![Two views side by side: a 3MF assembly (A) and an STL bracket (B) with linked cameras and a note that their units differ](docs/images/compare-light.png)
 
-*Compare* (next to *More* in the bar) puts a second file, **B**, beside the open one, **A**: two views side by side, each with its own scene
+*Compare* (in the tools group of the bar, after *Export*) puts a second file, **B**, beside the open one, **A**: two views side by side, each with its own scene
 (no slider). Choose B with *Choose B…* or drop it on the right half; a drop on the left half still replaces A. A header over each view names
 the file, its type and its size in the file's own unit. Nothing is scaled: both models are drawn at the size they have, and B is only moved
 onto A's floor and middle. **If the units differ** (a GLB is in meters, a 3MF may be in millimeters) or one file does not say (STL, OBJ, PLY),

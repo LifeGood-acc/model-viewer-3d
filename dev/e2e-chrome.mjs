@@ -108,7 +108,7 @@ try {
   check(six.every((id) => bar.includes(id)), `the toolbar has the six and Section (${bar.join(' ')})`)
   check(!bar.includes('b-wire'), 'the page\'s own surface/mesh button is not on the bar (the two halves stand for it)')
   check(!bar.some((id) => ['b-bg', 'b-shot', 'b-grid', 'b-axes', 'b-box', 'b-back', 'preset'].includes(id)), 'no background, image, grid, axes, box or back-face button on the bar any more')
-  check(bar.length <= 9, `the bar has ${bar.length} buttons at 1100 px (the six, Section, More; no file buttons, no sidebar button)`)
+  check(bar.length <= 9 + (bar.includes('b-compare') ? 1 : 0), `the bar has ${bar.length} buttons at 1100 px (the six, Section, More, and Compare in the tools group since 0.38.0; no file buttons, no sidebar button)`)
   check(await ev(`['b-open-bar', 'b-diag', 'b-front'].every((id) => document.getElementById(id).offsetParent === null)`), 'Open, Diagonal and Front are not on the bar below 1300 px')
   check(await ev(`!document.querySelector('#bar #b-panel') && !!document.querySelector('#status #b-panel') && document.querySelector('#status #b-panel').offsetParent !== null`), 'the sidebar button is in the status bar, not in the toolbar')
   check(await ev(`(() => { const s = document.getElementById('status').getBoundingClientRect(); const m = document.getElementById('main').getBoundingClientRect(); return s.height > 20 && Math.abs(s.top - m.bottom) < 1 && Math.abs(s.bottom - innerHeight) < 1 })()`), 'the status bar is the frame at the bottom of the window, right under the view')
