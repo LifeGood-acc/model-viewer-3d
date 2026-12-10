@@ -15,7 +15,7 @@ const AT = '@'
 const MAIL = '278775939+' + P + '-acc' + AT + 'users.noreply.github.com'
 const OTHER = 'Man' + 'uel'
 
-function check ({ name = P, mail = MAIL, message = 'Add a file', text = 'hello\n', branch = P + '/feature', merge = false, words = true }) {
+function check ({ name = P, mail = MAIL, message = 'Add a file', text = 'hello\n', branch = P + '/feature', merge = false, mergeMessage = null, words = true }) {
   const dir = mkdtempSync(join(tmpdir(), 'privacy-rule-'))
   try {
     mkdirSync(join(dir, 'dev'))
@@ -26,7 +26,7 @@ function check ({ name = P, mail = MAIL, message = 'Add a file', text = 'hello\n
     const git = (...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', ...a], { cwd: dir, env, stdio: 'pipe' })
     git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'Start')
     git('switch', '-qc', branch); writeFileSync(join(dir, 'a.txt'), text); git('add', '-A'); git('commit', '-qm', message)
-    if (merge) { git('switch', '-q', 'main'); git('merge', '-q', '--no-ff', '-m', `Merge branch '${branch}' into ${P}/release`, branch) }
+    if (merge) { git('switch', '-q', 'main'); git('merge', '-q', '--no-ff', '-m', mergeMessage ?? `Merge branch '${branch}' into ${P}/release`, branch) }
     const r = spawnSync('sh', ['dev/privacy-check.sh'], { cwd: dir, encoding: 'utf8' })
     return { code: r.status, out: r.stdout }
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -58,4 +58,13 @@ test('a branch-like use of the name in a file or in a commit message that is not
   assert.equal(check({ text: `see refs/heads/${P}/private-notes\n` }).code, 1)
   assert.equal(check({ message: `Notes copied into ${P}/private-notes` }).code, 1)
   assert.equal(check({ message: `Take the branch '${P}/private-notes'` }).code, 1)
+})
+
+// review 1153: the ref form passes only in real ref names (never in a commit message), and merge lines only in real merge commits (more than one parent)
+test('the ref form in a commit message and a merge line in a commit that is not a merge are findings; real merge lines still pass', () => {
+  assert.equal(check({ message: `see refs/heads/${P}/private-notes` }).code, 1)
+  assert.equal(check({ message: `Merge notes into ${P}/private-notes` }).code, 1)
+  assert.equal(check({ message: `Merge branch '${P}/private-notes' into main` }).code, 1)
+  assert.equal(check({ merge: true, mergeMessage: `Merge branch '${P}/feature' into ${P}/release\n\nsee refs/heads/${P}/private-notes` }).code, 1)
+  assert.equal(check({ merge: true, mergeMessage: `Merge remote-tracking branch 'origin/${P}/feature' into ${P}/release` }).code, 0)
 })

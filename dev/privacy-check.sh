@@ -25,19 +25,21 @@ words=''
 # the publisher account name is meant to be public, and Emscripten's virtual home is a fixed string of the converter: take both out before the search
 # The one publishing identity (owner's decision, 10.12.2026) is public too: exactly this author line.
 strip_public() { sed -e 's#/home/web_user#EMSCRIPTEN_HOME#g' -e 's/L[i]feGood <278775939+L[i]feGood-acc@users\.noreply\.github\.com>/PUBLISHER_IDENTITY/g' -e 's/L[i]feGood-acc/PUBLISHER/g' -e 's/l[i]fegood-acc/PUBLISHER/g'; }
-# Branch names under the publisher's name are public only in Git metadata, never in a file or a diff (review 1151 P2-1): in ref names
-# (refs/heads|tags|remotes/<remote>/<name>/…) and in the merge lines of commit messages ("Merge … branch '<name>/…'" or "… into <name>/…").
-# Every other name, address or use of the word still counts, also " into <name>/" in a file or in another line of a commit message.
-strip_git_meta() { strip_public | sed -E -e 's#(refs/(heads|tags|remotes/[A-Za-z0-9._-]+)/)L[i]feGood/#\1PUBLISHER_BRANCH/#g' \
-  -e "/^Merge /s#(branch '(origin/)?)L[i]feGood/#\\1PUBLISHER_BRANCH/#g" -e '/^Merge /s#( into )L[i]feGood/#\1PUBLISHER_BRANCH/#g'; }
+# Branch names under the publisher's name are public only in Git metadata, never in a file or a diff (review 1151 P2-1): in real ref names
+# (refs/heads|tags|remotes/<remote>/<name>/…, only in the list of refs, never in a commit message) and in the merge lines of real merge
+# commits (more than one parent; lines "Merge … branch '<name>/…'" or "Merge … into <name>/…"; review 1153). Every other name, address or
+# use of the word still counts, also " into <name>/" in a file, in another line of a message or in a commit that is not a merge.
+strip_refs() { strip_public | sed -E -e 's#^(refs/(heads|tags|remotes/[A-Za-z0-9._-]+)/)L[i]feGood/#\1PUBLISHER_BRANCH/#'; }
+# stdin = messages of merge commits only (git log --merges, so no text in a message can make a commit count as a merge)
+strip_merge_messages() { strip_public | sed -E -e "/^Merge /s#(branch '(origin/)?)L[i]feGood/#\\1PUBLISHER_BRANCH/#g" -e '/^Merge /s#( into )L[i]feGood/#\1PUBLISHER_BRANCH/#g'; }
 
 report() { # $1 = label, stdin = findings
   n=$(wc -l < "$tmp/f"); if [ "$n" -gt 0 ]; then echo "FINDINGS ($1): $n"; head -20 "$tmp/f" | cut -c1-200; found=$((found + n)); else echo "ok: $1"; fi
 }
 
-scan_stream() { # stdin = text, $1 = "git-meta" for ref names and commit messages (file contents and diffs: no argument); prints matching lines with the rule that hit (the text is buffered: every rule must see all of it; the token rule skips lines over 2000 characters, i.e. embedded base64 WebAssembly, which matches token shapes by chance)
+scan_stream() { # stdin = text, $1 = "refs" for the list of ref names, "merge-messages" for messages of merge commits (other messages, file contents and diffs: no argument); prints matching lines with the rule that hit (the text is buffered: every rule must see all of it; the token rule skips lines over 2000 characters, i.e. embedded base64 WebAssembly, which matches token shapes by chance)
   cat > "$tmp/scan.in"
-  if [ "${1:-}" = git-meta ]; then strip_git_meta < "$tmp/scan.in" > "$tmp/scan.txt"; else strip_public < "$tmp/scan.in" > "$tmp/scan.txt"; fi
+  case "${1:-}" in refs) strip_refs;; merge-messages) strip_merge_messages;; *) strip_public;; esac < "$tmp/scan.in" > "$tmp/scan.txt"
   grep -aEn "$pat_common" "$tmp/scan.txt" | sed 's/^/path-or-private-name: /'
   if [ -n "$words" ]; then grep -aEin "$words" "$tmp/scan.txt" | sed 's/^/private-word: /'; fi
   awk 'length($0) < 2000' "$tmp/scan.txt" | grep -aEn "$pat_tokens" | sed 's/^/token: /'
@@ -54,19 +56,20 @@ report "files ($(echo "$files" | wc -l | tr -d ' ') files)"
 
 # 2) history, all refs: every message (Git metadata) and every diff (file contents), each scanned with its own rules
 : > "$tmp/f"
-git log --all --no-color --format='COMMIT %H%n%an <%ae>%n%cn <%ce>%n%B' > "$tmp/history-msg"
+git log --all --no-merges --no-color --format='COMMIT %H%n%an <%ae>%n%cn <%ce>%n%B' > "$tmp/history-msg"
+git log --all --merges --no-color --format='COMMIT %H%n%an <%ae>%n%cn <%ce>%n%B' > "$tmp/history-merge"
 git log --all -p --no-color --format='COMMIT %H' > "$tmp/history"
 # e-mail rule: not for vendored third-party files (editor/vendor, licenses, notices, lock file); the diff header tells which file a line belongs to
 awk '/^diff --git /{skip = ($0 ~ / b\/(editor\/vendor\/|licenses\/|THIRD_PARTY_NOTICES\.md|package-lock\.json)/)} !skip' "$tmp/history" > "$tmp/history-own"
-{ scan_stream git-meta < "$tmp/history-msg" | sed 's/^/message: /'; scan_stream < "$tmp/history" | sed 's/^/diff: /'
-  cat "$tmp/history-msg" "$tmp/history-own" | grep -aEon "$pat_mail" | grep -aviE "$mail_ok" | sed 's/^/e-mail: /'; } | sed 's/^/history: /' >> "$tmp/f"
+{ scan_stream < "$tmp/history-msg" | sed 's/^/message: /'; scan_stream merge-messages < "$tmp/history-merge" | sed 's/^/merge message: /'; scan_stream < "$tmp/history" | sed 's/^/diff: /'
+  cat "$tmp/history-msg" "$tmp/history-merge" "$tmp/history-own" | grep -aEon "$pat_mail" | grep -aviE "$mail_ok" | sed 's/^/e-mail: /'; } | sed 's/^/history: /' >> "$tmp/f"
 report "history ($(git rev-list --all --count) commits, $(git for-each-ref refs/heads refs/tags | wc -l | tr -d ' ') refs)"
 
 # 3) identities, ref names, tag messages
 : > "$tmp/f"
 git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u > "$tmp/ids"
 grep -vE '^[A-Za-z0-9 .-]+ contributors <[^ ]*(noreply|invalid\.example)[^ ]*>$' "$tmp/ids" | grep -vxE 'L[i]feGood <278775939\+L[i]feGood-acc@users\.noreply\.github\.com>' | sed 's/^/identity not allowed: /' >> "$tmp/f"
-git for-each-ref --format='%(refname) %(taggername) %(taggeremail)' | scan_stream git-meta | sed 's/^/ref: /' >> "$tmp/f"
+git for-each-ref --format='%(refname) %(taggername) %(taggeremail)' | scan_stream refs | sed 's/^/ref: /' >> "$tmp/f"
 git config --local --get-regexp '^(user|remote)\.' 2>/dev/null | grep -aE 'remote\..*url|user\.email' | grep -aviE "$mail_ok|github\.com[/:]LifeGood-acc/" | sed 's/^/local git config: /' >> "$tmp/f"
 report "identities (author and committer: neutral \"... contributors\" noreply or exactly the publishing identity) and ref names"
 
