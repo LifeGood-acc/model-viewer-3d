@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.38.1
 
+Release notes: `RELEASE-NOTES-0.38.1.md`.
+
+- **New cover image:** the catalog cover shows the plugin's name, icon and a one-line description above a screenshot of the generated table scene with one part selected, in the dark studio look.
+- The README is unchanged; it shows its own screenshots, not the cover.
+- Developer tools only: `dev/make-cover.mjs` and `dev/cover-scene.mjs` make the cover again from the plugin's own files (`docs/COVER.md`); `dev/make-shots.mjs` runs them at its end and no longer writes the old unframed cover. Screenshots use the headless shell of Playwright instead of Google Chrome.
+- No change to the plugin itself: same permissions (`sandboxed-ui`, no capabilities, no network, no `eval`).
 - Public texts are English only: the German introduction of the README (*3D-Modelle ansehen*) is removed, and the German lines of the changelog are in English now (German interface terms only quoted in italics). `dev/english-check.mjs` (run by `dev/privacy-check.sh` and `test/english-text.test.mjs`) finds German sentences in the README, the changelog, the docs, the manifest and the comments of the shipped code; the German interface itself is unchanged.
 - Developer tools only: the privacy check (`dev/privacy-check.sh`) lets branch names under the publisher's name through only in Git metadata (real ref names, and the merge lines of real merge commits with more than one parent), no longer in file contents, diffs, other lines of a commit message or a "Merge …" line of a commit that is not a merge; `test/privacy-rule.test.mjs` has counter-probes for this. No change for users.
 

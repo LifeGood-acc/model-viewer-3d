@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Makes the store screenshots in docs/images (1280 x 800, and 420 wide for the narrow one) from the plugin's own sample files, in headless Chrome
-// through the harness. Works in both viewers.   node dev/make-shots.mjs [out-dir]
+// Makes the store screenshots in docs/images (1280 x 800, and 420 wide for the narrow one) from the plugin's own sample files, in the
+// headless shell of Playwright (or CHROME) through the harness, and then the catalog cover through dev/make-cover.mjs (docs/COVER.md). Works in both viewers.   node dev/make-shots.mjs [out-dir]
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findChrome, makeCover } from './make-cover.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const plugin = join(here, '..')
@@ -24,8 +25,8 @@ const rnd = Math.floor(Math.random() * 80)
 const port = 8900 + rnd
 const chromePort = 9400 + rnd
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
-  '--headless=new', `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
+const chrome = spawn(findChrome(), [
+  `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
 ], { stdio: 'ignore' })
 let failures = 0
@@ -102,9 +103,6 @@ try {
   await clickRow(`.part[data-i="${leaf}"]`)
   await press('b-measure'); await press('b-measure') // nothing: keeps the view plain
   await shot('parts-light.png')
-  await size(1600, 1000)
-  await shot('cover.png')
-  await size(1280, 800)
   // the menus of the toolbar
   await press('b-view'); await shot('view-menu.png'); await ev(`document.body.click()`)
   await press('b-look'); await shot('look-menu.png'); await ev(`document.body.click()`)
@@ -173,4 +171,6 @@ try {
     await shot('textured.png')
   }
 } catch (e) { console.error('ERROR', e.message); failures++ } finally { chrome.kill(); server.kill(); await sleep(500); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
+// the catalog cover: the framed scene of dev/cover-scene.mjs (never the old unframed page shot)
+if (!failures) await makeCover(out).catch((e) => { console.error('ERROR', e.message); failures++ })
 process.exit(failures ? 1 : 0)
