@@ -2435,7 +2435,7 @@ function onDocument(d) {
 }
 
 // ---------- start page, drop and file picker ----------
-// A file dropped or picked arrives through the browser File API, so Orca's size limit for files it hands to an editor (50 MiB text, 64 MiB binary) does not apply.
+// A file dropped or picked arrives through the browser File API, so Orca's size limit for files it hands to an editor (50 MiB for every format) does not apply.
 const FORMAT_LIST = SUPPORTED_EXT.map((e) => '.' + e).join(' ')
 let pendingFile = null // a big file waiting for "Load anyway"
 let pendingList = [] // everything that was dropped with it (a .gltf needs its neighbours again)

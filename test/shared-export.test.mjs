@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inflateRawSync } from 'node:zlib'
-import { crc32, estimateBytes, exportRotation, rotateInPlace, sizeVerdict, suggestName, triangleCount, unitName3mf, weldExact, write3MF, writeGLB, writeOBJ, writePLY, writeSTL, zip, MiB, OPEN_MAX_TEXT_BYTES, OPEN_MAX_BINARY_BYTES, SAVE_MAX_BYTES, openLimit } from '../editor/shared/export.js'
+import { crc32, estimateBytes, exportRotation, rotateInPlace, sizeVerdict, suggestName, triangleCount, unitName3mf, weldExact, write3MF, writeGLB, writeOBJ, writePLY, writeSTL, zip, MiB, OPEN_MAX_BYTES, SAVE_MAX_BYTES, openLimit } from '../editor/shared/export.js'
 
 // a unit cube as an indexed mesh (12 triangles, 8 vertices), counter-clockwise seen from outside
 const cube = (extra = {}) => ({
@@ -23,22 +23,18 @@ const soup = (p) => {
 }
 const cloud = { name: 'Cloud', kind: 'points', positions: new Float32Array([0, 0, 0, 2, 2, 2, 3, 1, 0]), indices: null, normals: null, colors: new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255]), color: null }
 
-test('size verdicts follow what Orca can open and what the Save dialog takes', () => {
-  assert.equal(OPEN_MAX_TEXT_BYTES, 50 * MiB)
-  assert.equal(OPEN_MAX_BINARY_BYTES, 64 * MiB)
+test('size verdicts follow what Orca can open in a tab (50 MiB, every format) and what the Save dialog takes (64 MiB)', () => {
+  // measured in the Orca window (1.4.305, 11 Dec 2026): a binary STL of 54.9 MB is refused by the tab, one of 45 MB opens
+  assert.equal(OPEN_MAX_BYTES, 50 * MiB)
   assert.ok(SAVE_MAX_BYTES < 64 * MiB && SAVE_MAX_BYTES > 63 * MiB)
   assert.equal(sizeVerdict(0), 'opens')
-  // text copies (OBJ): a tab opens them up to 50 MiB
-  assert.equal(sizeVerdict(50 * MiB, 'obj'), 'opens')
-  assert.equal(sizeVerdict(50 * MiB + 1, 'obj'), 'no-open')
-  assert.equal(sizeVerdict(SAVE_MAX_BYTES, 'obj'), 'no-open')
-  assert.equal(sizeVerdict(SAVE_MAX_BYTES + 1, 'obj'), 'too-large')
-  // binary copies: 50 to 64 MiB is no longer "cannot open" (the Save dialog is the limit)
-  for (const f of ['glb', 'glbc', 'stl', 'ply', '3mf', 'png', 'webm']) {
-    assert.equal(openLimit(f), 64 * MiB, f)
-    assert.equal(sizeVerdict(50 * MiB + 1, f), 'opens', f)
-    assert.equal(sizeVerdict(SAVE_MAX_BYTES, f), 'opens', f)
-    assert.equal(sizeVerdict(SAVE_MAX_BYTES + 1, f), 'too-large', f)
+  for (const f of ['obj', 'glb', 'glbc', 'stl', 'ply', '3mf', 'png', 'webm', undefined]) {
+    assert.equal(openLimit(f), 50 * MiB, String(f))
+    assert.equal(sizeVerdict(50 * MiB, f), 'opens', String(f))
+    assert.equal(sizeVerdict(50 * MiB + 1, f), 'no-open', String(f))
+    assert.equal(sizeVerdict(Math.round(54.9 * 1000 * 1000), f), 'no-open', String(f) + ' (the 54.9 MB STL of the window test)')
+    assert.equal(sizeVerdict(SAVE_MAX_BYTES, f), 'no-open', String(f))
+    assert.equal(sizeVerdict(SAVE_MAX_BYTES + 1, f), 'too-large', String(f))
   }
 })
 
