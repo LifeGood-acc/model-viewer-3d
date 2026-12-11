@@ -5,7 +5,7 @@
 Open a 3D model in Orca's editor tab and look at it: orbit, zoom, pan, surface or mesh, textures, and per-part colors and
 visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
-![Parts of a scene listed, colored and shown or hidden one by one](docs/images/parts-light.png)
+![3D Model Viewer: a table with a vase and a ball in the view, the part tree on the left with the ball selected, and its part information, dimensions and volume on the right](docs/images/cover.png)
 
 ## Formats
 
@@ -22,6 +22,8 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 | USDZ | `.usdz` | Shows a notice only. USDZ is meant for Apple AR Quick Look (select it in Finder and press Space). |
 
 ## What you can do
+
+![Parts of a scene listed, colored and shown or hidden one by one](docs/images/parts-light.png)
 
 - **Look around**: drag to orbit, right-drag or Shift-drag to pan, scroll to zoom (towards the cursor). **View** (or `R`)
   resets the camera.
