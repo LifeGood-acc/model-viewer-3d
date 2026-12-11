@@ -2,13 +2,14 @@
 // End-to-end test of "Export a copy" in headless Chrome (through the harness, which stands in for Orca's Save dialog):
 // opens generated sample models, makes a copy in every format, saves it (the stand-in keeps the bytes), checks the bytes with
 // independent tools where there are any (unzip, ffprobe), and opens the copy in the viewer again to compare what it shows.
-//   node dev/e2e-export.mjs [keep]        needs Google Chrome (or set CHROME) and python3; "keep" leaves the copies in a folder and prints it
+//   node dev/e2e-export.mjs [keep]        needs the headless shell of Playwright (or set CHROME) and python3; "keep" leaves the copies in a folder and prints it
 import { spawn, execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeGLB } from '../editor/shared/export.js'
+import { browserPath } from './browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'mv3d-e2e-'))
@@ -24,7 +25,7 @@ const rnd = Math.floor(Math.random() * 80)
 const port = 8900 + rnd
 const chromePort = 9400 + rnd
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+const chrome = spawn(browserPath(), [
   '--headless=new', `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
 ], { stdio: 'ignore' })
