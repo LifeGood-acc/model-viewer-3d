@@ -1132,7 +1132,7 @@ function checkRows() {
 }
 /** Where a row of the Info card comes from: the file says it, the viewer's own setting, or it is worked out from the mesh (the default). */
 function statSource(label) {
-  const FILE = [t('s_name'), t('s_size'), t('s_texture')] // what the file itself says
+  const FILE = [t('s_name'), t('s_size'), t('s_texture'), t('s_parts'), t('s_objects')] // what the file itself says
   const DERIVED = [t('s_extent'), t('s_triangles'), t('s_vertices'), t('s_points'), t('s_height'), t('s_grid'), t('s_texmem'), t('s_load'), t('row_watertight'), t('row_volume'), t('row_area'), t('row_normals')] // worked out from the mesh or measured while loading
   const UI = [t('s_unit')] // a setting or a name of the viewer, no quantity of the file
   if (FILE.includes(label)) return 'file'

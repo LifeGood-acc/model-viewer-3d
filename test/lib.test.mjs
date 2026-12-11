@@ -374,3 +374,21 @@ test('the x-ray material keeps its back faces whatever the "Back faces" switch s
   assert.match(readFileSync(join(editor, 'shared/shading.js'), 'utf8'), /xray\.userData\.keepSide = true/)
   assert.match(readFileSync(join(editor, 'viewer.js'), 'utf8'), /m\.userData\.keepSide \? m\.side : state\.back/)
 })
+
+test('every row the Info list can show has an origin in statSource (no "no origin declared" console error for Parts or Objects)', () => {
+  // viewer.js is a browser script (no exports), so the three lists of statSource are read from its source
+  const src = readFileSync(join(editor, 'viewer.js'), 'utf8')
+  const body = src.slice(src.indexOf('function statSource('), src.indexOf('function updateFilesCard'))
+  const declared = new Set([...body.matchAll(/t\('(\w+)'\)/g)].map((m) => m[1]))
+  const base = {
+    t: makeT('en'), fmt: String, fmtMB: String, fmtLen: String, dur: String,
+    tris: 12, verts: 36, pts: 5, partCount: 3, unit: { short: 'mm', label: 'Millimeters' },
+    size: { x: 1, y: 1, z: 1 }, bounds: { min: { y: 0 }, max: { y: 1 } }, gridStep: 1, checks: [], textures: [{ w: 4, h: 2 }], ms: 1,
+  }
+  const keysOf = (label) => Object.entries(STRINGS.en).filter(([, v]) => v === label).map(([k]) => k) // two keys may share a text
+  for (const type of ['glb', '3mf', 'stl', 'obj']) {
+    for (const [label] of statsRows({ ...base, fileInfo: { name: `a.${type}`, bytes: 1, type } })) {
+      assert.ok(keysOf(label).some((k) => declared.has(k)), `${type}: the row "${label}" (${keysOf(label)}) is in none of the three lists of statSource`)
+    }
+  }
+})
