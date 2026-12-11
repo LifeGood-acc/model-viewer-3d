@@ -9,7 +9,7 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "docs/images/cover.png",
-    "alt": "A table scene with a vase and a ball; the vase is selected. Toolbar on top, part tree on the left, cards of the selected part on the right"
+    "alt": "3D Model Viewer: a table with a vase and a ball under studio lighting, the ball selected, part tree on the left and part cards on the right"
   },
   "screenshots": [
     {
