@@ -386,7 +386,7 @@ test('every row the Info list can show has an origin in statSource (no "no origi
     size: { x: 1, y: 1, z: 1 }, bounds: { min: { y: 0 }, max: { y: 1 } }, gridStep: 1, checks: [], textures: [{ w: 4, h: 2 }], ms: 1,
   }
   const keysOf = (label) => Object.entries(STRINGS.en).filter(([, v]) => v === label).map(([k]) => k) // two keys may share a text
-  for (const type of ['glb', '3mf', 'stl', 'obj']) {
+  for (const type of ['glb', '3mf', 'stl', 'obj', 'gcode', 'ply', 'xyz', 'splat']) {
     for (const [label] of statsRows({ ...base, fileInfo: { name: `a.${type}`, bytes: 1, type } })) {
       assert.ok(keysOf(label).some((k) => declared.has(k)), `${type}: the row "${label}" (${keysOf(label)}) is in none of the three lists of statSource`)
     }

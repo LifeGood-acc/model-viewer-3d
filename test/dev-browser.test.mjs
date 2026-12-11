@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { browserPath, refuseReason } from '../dev/browser.mjs'
+import { browserPath, cacheDirs, refuseReason } from '../dev/browser.mjs'
 
 const dev = join(dirname(fileURLToPath(import.meta.url)), '..', 'dev')
 const withEnv = (env, fn) => {
@@ -42,4 +42,18 @@ test('the browser finder takes the newest Playwright headless shell and refuses 
     fakeBin(own)
     withEnv({ CHROME: own }, () => assert.equal(browserPath(), own))
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the cache of the browsers follows Playwright on every system, and PLAYWRIGHT_BROWSERS_PATH=0 means inside the package', () => {
+  assert.deepEqual(cacheDirs('darwin', {}, '/h'), ['/h/Library/Caches/ms-playwright'])
+  assert.deepEqual(cacheDirs('linux', {}, '/h'), ['/h/.cache/ms-playwright'])
+  assert.deepEqual(cacheDirs('linux', { XDG_CACHE_HOME: '/x' }, '/h'), ['/x/ms-playwright'])
+  assert.deepEqual(cacheDirs('win32', { LOCALAPPDATA: 'C:/L' }, 'C:/h').map((p) => p.replaceAll('\\', '/')), ['C:/L/ms-playwright'])
+  assert.deepEqual(cacheDirs('linux', { PLAYWRIGHT_BROWSERS_PATH: '/own' }, '/h'), ['/own'])
+  const zero = cacheDirs('linux', { PLAYWRIGHT_BROWSERS_PATH: '0' }, '/h')
+  assert.ok(zero.length >= 1 && zero.every((p) => p.replaceAll('\\', '/').endsWith('playwright-core/.local-browsers')), `0 is not the user cache: ${zero}`)
+})
+
+test('a Windows path inside an .app folder is refused too', () => {
+  assert.match(refuseReason('C:\\Tools\\Some Browser.app\\Contents\\browser.exe'), /\.app bundle/)
 })
