@@ -400,6 +400,5 @@ test('a new, empty start file shows the invitation, not "no geometry"; an empty 
   assert.ok(isStartDocument('3dview-start\n', '.3dview'))
   assert.ok(!isStartDocument('', '.obj'))
   assert.ok(!isStartDocument('v 0 0 0', '.3dview'))
-  const src = readFileSync(join(here, '..', 'editor', 'viewer.js'), 'utf8')
-  assert.ok(src.includes("if (isStartDocument(c.text, d.fileType)) return startOrRestore()"))
+  // that the viewer really shows the start page for such a file is run in the browser: node dev/e2e-start.mjs
 })
