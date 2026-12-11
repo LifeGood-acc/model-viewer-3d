@@ -59,7 +59,7 @@
     "customEditors": [
       {
         "id": "viewer",
-        "title": "3D",
+        "title": "3D Viewer",
         "extensions": [
           ".glb",
           ".ply",
@@ -78,7 +78,7 @@
       },
       {
         "id": "viewer-text",
-        "title": "3D",
+        "title": "3D Viewer (text)",
         "extensions": [
           ".obj",
           ".gltf",
@@ -99,7 +99,7 @@
     "panels": [
       {
         "id": "viewer",
-        "title": "3D",
+        "title": "3D Viewer",
         "icon": "package",
         "entry": "editor/panel.html"
       }

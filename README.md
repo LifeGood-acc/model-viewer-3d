@@ -63,7 +63,7 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
 You do not need a file in the workspace. Three ways to get an empty viewer that takes a model:
 
-- **Sidebar panel "3D"** (right sidebar): always available, shows the start page.
+- **Sidebar panel "3D Viewer"** (right sidebar): always available, shows the start page.
 - **New file → "3D Viewer (drop a model)"** (the + menu of the tab bar or the command palette): opens a tab with the start page.
 - Any open viewer tab: **Open** in the toolbar (from 1300 px) or in the *Files* card, or just drop a file onto the view.
 
@@ -244,7 +244,7 @@ Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-
 
 In Orca open **Settings → Plugins**, find **3D Model Viewer**, check what it can access (nothing), install and enable it.
 Then click a `.glb`, `.gltf`, `.ply`, `.obj`, `.stl`, `.3mf`, `.splat`, `.spz`, `.fbx`, `.pcd`, `.xyz` or `.gcode` file in the file tree. Text formats (`.obj`, ASCII `.ply` and `.stl`) and
-binary ones both open in the viewer; the **Source / 3D** toggle on the tab switches to the raw text. For STEP CAD files see the
+binary ones both open in the viewer; the view toggle on the tab (**3D Viewer**, **3D Viewer (text)** for text formats, **Source**) switches to the raw text. For STEP CAD files see the
 companion plugin **STEP Viewer 3D**.
 
 ## Privacy and safety
