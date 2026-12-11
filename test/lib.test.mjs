@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { LIMITS } from '../editor/threemf.js'
 import { zipSync, strToU8 } from '../editor/vendor/addons/libs/fflate.module.js'
-import { presetScale, summarizeParts, statsRows, fitDistance, hasSphericalHarmonicColor, isStartText, extOf, pickFile, SUPPORTED_EXT, GATE_BYTES, HARD_MAX_BYTES, stateLine, sniffTextFormat, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, defaultUp, inspect3mf, isGaussianSplatHeader, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, textureTarget, textureBytes } from '../editor/lib.js'
+import { presetScale, summarizeParts, statsRows, fitDistance, hasSphericalHarmonicColor, isStartText, isStartDocument, extOf, pickFile, SUPPORTED_EXT, GATE_BYTES, HARD_MAX_BYTES, stateLine, sniffTextFormat, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, defaultUp, inspect3mf, isGaussianSplatHeader, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, textureTarget, textureBytes } from '../editor/lib.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const editor = join(here, '..', 'editor')
@@ -391,4 +391,15 @@ test('every row the Info list can show has an origin in statSource (no "no origi
       assert.ok(keysOf(label).some((k) => declared.has(k)), `${type}: the row "${label}" (${keysOf(label)}) is in none of the three lists of statSource`)
     }
   }
+})
+
+test('a new, empty start file shows the invitation, not "no geometry"; an empty model file still says what it is', () => {
+  assert.ok(isStartDocument('', '.3dview'))
+  assert.ok(isStartDocument('  \n', '3dview'))
+  assert.ok(isStartDocument('', ''))
+  assert.ok(isStartDocument('3dview-start\n', '.3dview'))
+  assert.ok(!isStartDocument('', '.obj'))
+  assert.ok(!isStartDocument('v 0 0 0', '.3dview'))
+  const src = readFileSync(join(here, '..', 'editor', 'viewer.js'), 'utf8')
+  assert.ok(src.includes("if (isStartDocument(c.text, d.fileType)) return startOrRestore()"))
 })

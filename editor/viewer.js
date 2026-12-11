@@ -46,7 +46,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
+import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, isStartDocument, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const locale = pickLocale(orca.locale || navigator.language)
@@ -2418,11 +2418,11 @@ function onDocument(d) {
   incoming = { name: '', source: 'editor' }
   const c = d.content
   // "Close file…" is for the panel and the start file; in the editor tab of a project file there is nothing to close to (the tab is the file)
-  $('b-close').hidden = !(c.kind === 'text' && isStartText(c.text))
+  $('b-close').hidden = !(c.kind === 'text' && isStartDocument(c.text, d.fileType))
   if (c.kind === 'bytes') {
     load(String(d.fileType || '').replace(/^\./, '').toLowerCase(), c.bytes, seq)
   } else if (c.kind === 'text') {
-    if (isStartText(c.text)) return startOrRestore() // the start file ("new 3D viewer"): an empty page that takes dropped files
+    if (isStartDocument(c.text, d.fileType)) return startOrRestore() // the start file ("new 3D viewer"): an empty page that takes dropped files
     // Orca gives text files (OBJ, ASCII PLY, ASCII STL) to the text editor, without the file name: tell the format by content.
     const declared = String(d.fileType || '').replace(/^\./, '').toLowerCase()
     const type = TEXT_TYPES.includes(declared) ? declared : sniffTextFormat(c.text) // the type Orca names, when it names one we read as text

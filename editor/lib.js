@@ -835,6 +835,13 @@ export function isStartText(text) {
   return /^\uFEFF?\s*3dview-start\b/.test(String(text).slice(0, 64))
 }
 
+/** The start file as Orca hands it over: the marker line, or (a new, still empty file) nothing but blanks while the file type names no model format. */
+export function isStartDocument(text, fileType) {
+  if (isStartText(text)) return true
+  const ext = String(fileType || '').replace(/^\./, '').toLowerCase()
+  return String(text).trim() === '' && !['obj', 'gltf', 'xyz', 'gcode', 'ply', 'stl', 'pcd', 'fbx'].includes(ext)
+}
+
 /** One line of state that an agent can read with `orca plugin logs`: what is on screen. */
 export function stateLine(plugin, info) {
   return `${plugin}-state ${JSON.stringify(info)}`
