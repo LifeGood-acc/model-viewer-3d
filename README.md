@@ -68,7 +68,7 @@ You do not need a file in the workspace. Three ways to get an empty viewer that 
 - Any open viewer tab: **Open** in the toolbar (from 1300 px) or in the *Files* card, or just drop a file onto the view.
 
 On the start page drag a model in from Finder or any folder, or press **Choose file…**. Files one after another replace the view.
-Dropped files are read by the browser's File API, so Orca's size limit for files it hands to an editor (50 MiB for text, 64 MiB for binary formats) does **not** apply:
+Dropped files are read by the browser's File API, so Orca's size limit for files it hands to an editor (50 MiB, for every format) does **not** apply:
 measured in Chrome, a dropped 98 MB GLB (2.2 million triangles) opened in 0.6 s, a 204 MB PLY in 2.0 s, a 79 MB OBJ in 1.2 s,
 using about 200 to 300 MB of JavaScript heap on top of the file. Above 150 MB the page asks before loading, above 1.5 GB it refuses.
 Several files at once: the first supported one opens, the rest are reported as ignored. A format that is not supported gets a clear message
@@ -145,8 +145,8 @@ stays fresh; it also lets the panel show the size first.)
 Options: *Only visible parts* leaves out what you hid in the parts list; *Up in the copy* turns the model so that +Y (glTF), +Z
 (CAD, printing) or the file's own axes are up (the default is the format's convention: Y for GLB, Z for STL and 3MF, unchanged
 for OBJ and PLY). The panel names what each format loses before you save, and shows the **size of the copy against Orca's limits**:
-up to 64 MiB Orca can open a binary copy (GLB, STL, 3MF, PLY) in a tab, and an OBJ copy up to 50 MiB; an OBJ between 50 and 64 MiB can be saved but not opened in a tab (drop it into the viewer
-instead); above 64 MiB the Save dialog refuses it, so make the model smaller first (for glTF: `gltfpack -cc`).
+up to 50 MiB Orca can open a copy in a tab, whatever the format (GLB, STL, 3MF, PLY, OBJ); a copy between 50 and 64 MiB can be saved but not opened in a tab (drop it into the viewer or
+choose *Open file …* instead); above 64 MiB the Save dialog refuses it, so make the model smaller first (for glTF: `gltfpack -cc`).
 A 3MF that came from a slicer is never written back: the copy is a plain 3MF without the slicer data.
 
 ## Tools: change the working copy
@@ -201,7 +201,7 @@ A PLY file in the training tools' layout (`f_dc_*`, `opacity`, `scale_*`, `rot_*
 
 - **What works on splats**: orbit, fit, background, grid and axes, size and bounds, the *Points* size slider (in the points display), and **Export** of the colored points (PLY, GLB, OBJ, compressed GLB; the PNG shows the splats while splat mode is on). **Not on the splat shapes**: section planes, measuring, shading modes and the part list act on the points, which are hidden while the splats are shown; use *Display: Points* for those. A **tool** (Transform, Parts, Decimate …) changes the points, so the splats are switched off with a note and the points stay; open the file again to see the splats. A copy is always made from the points, never from the splat shapes (the compressed GLB says so).
 - **Colors and positions**: only the base color (the spherical-harmonic term of degree 0) is used for the points; view-dependent color of higher degrees is drawn only by the splat renderer. The points of a `.splat` or `.spz` file are read through Spark, which keeps positions as 16-bit floats: about 3 cm at 50 m from the origin, and a coordinate beyond 65,504 does not survive. PLY splat files keep exact positions.
-- **Limits**: measured with synthetic splat PLY files in headless Chrome on an M1 Max (`dev/make_big.mjs`): 1 million splats (68 MB) load in 0.5 s and the splats are ready after 0.2 s more; 3 million splats (204 MB) load in 1.4 s, splats ready after 0.5 s, JS heap about 400 MB; the same scene as a 96 MB `.splat` loads in 0.7 s (JS heap 254 MB, whole browser at most 1.6 GB). `.spz` was measured only with 12,000 splats. Over Orca's limit for tabs (64 MiB for binary files, 50 MiB for OBJ and G-code) a file must be dropped on the view or opened with *Open file …*.
+- **Limits**: measured with synthetic splat PLY files in headless Chrome on an M1 Max (`dev/make_big.mjs`): 1 million splats (68 MB) load in 0.5 s and the splats are ready after 0.2 s more; 3 million splats (204 MB) load in 1.4 s, splats ready after 0.5 s, JS heap about 400 MB; the same scene as a 96 MB `.splat` loads in 0.7 s (JS heap 254 MB, whole browser at most 1.6 GB). `.spz` was measured only with 12,000 splats. Over Orca's limit for tabs (50 MiB, for every format) a file must be dropped on the view or opened with *Open file …*.
 - **In Orca's frame**: checked in the real plugin frame (`orca plugin dev reload`, macOS): Spark starts under the frame's content-security policy (WebAssembly yes, no `eval`); `orca plugin logs` shows a `model-viewer-3d-splat` line with `"state":"on"` or `"state":"failed"`. If Spark fails for a PLY, the points stay and the details say why; a `.splat` or `.spz` file is read through Spark, so without it the file cannot be opened (a message, no hang; the renderer gets 90 s).
 - **Not supported**: `.ksplat`, the `.sog`/`.pcsogs` and `.rad` formats, higher-degree spherical harmonics in the points, splat shapes in exported 3D copies (the exported PNG shows the splats while splat mode is on).
 
@@ -260,8 +260,8 @@ companion plugin **STEP Viewer 3D**.
 
 ## Limits
 
-- **Orca's file size limit.** Orca hands a custom editor only files up to a limit: **50 MiB** for text formats (OBJ, G-code; measured: a 49 MB file opens, a 55 MB
-  file does not) and **64 MiB** for binary formats (GLB, STL, 3MF, PLY and others; from Orca's source, not measured in the window). A larger file is never given to any plugin, so this viewer cannot show a message for it; Orca shows its own
+- **Orca's file size limit.** Orca hands a custom editor only files up to a limit: **50 MiB**, for every format (text and binary alike; measured in the Orca window: a binary STL of 45 MB opens, one of 54.9 MB is refused with
+  "File too large: 54.9MB exceeds 50MB limit"; Orca's source checks the size before it looks at the bytes). The 64 MiB figure belongs to the Save dialog (a copy up to 64 MiB can be saved), not to tabs. A larger file is never given to any plugin, so this viewer cannot show a message for it; Orca shows its own
   "File too large" notice. A plugin cannot lift the limit without the broad file access of a trusted worker, which this
   plugin deliberately does not ask for. **Files you drop or pick** (see "Open without a file") are not limited by Orca. Otherwise export a smaller or decimated model: for glTF, `gltfpack -cc` (meshopt compression) typically shrinks a file several times and still opens here.
 - Decoding blocks the editor briefly: measured in Chrome on Apple Silicon, a 79 MB OBJ took 1.2 s and a 204 MB PLY 1.8 s.
