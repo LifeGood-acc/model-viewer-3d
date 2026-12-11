@@ -402,3 +402,9 @@ test('a new, empty start file shows the invitation, not "no geometry"; an empty 
   assert.ok(!isStartDocument('v 0 0 0', '.3dview'))
   // that the viewer really shows the start page for such a file is run in the browser: node dev/e2e-start.mjs
 })
+
+test('messages name only buttons that exist: the open button is "Open another file…" / "Andere Datei öffnen …"', () => {
+  const src = readFileSync(new URL('../editor/lib.js', import.meta.url), 'utf8')
+  assert.ok(src.includes("open_file: 'Open another file…'") && src.includes("open_file: 'Andere Datei öffnen …'"))
+  assert.doesNotMatch(src, /Open file …|use Open file|oder Datei öffnen …/)
+})
