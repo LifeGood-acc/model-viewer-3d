@@ -252,3 +252,15 @@ test('GLB: a part with only vertex colors keeps a white factor (glTF multiplies 
   assert.deepEqual(json.materials[json.meshes[0].primitives[0].material].pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1])
   assert.equal(json.accessors[json.meshes[1].primitives[0].indices].count, 3)
 })
+
+test('the size verdict names the real button (Open another file… / Andere Datei öffnen …), not a button that does not exist', async () => {
+  const { EXPORT_STRINGS } = await import('../editor/shared/export-strings.js')
+  assert.match(EXPORT_STRINGS.en.ex_verdict_noopen, /Open another file…/)
+  assert.match(EXPORT_STRINGS.de.ex_verdict_noopen, /„Andere Datei öffnen …“/)
+  const { existsSync, readFileSync } = await import('node:fs')
+  const lib = new URL('../editor/lib.js', import.meta.url)
+  if (existsSync(lib)) { // the viewers: the labels are the ones of the start page
+    const src = readFileSync(lib, 'utf8')
+    assert.ok(src.includes("open_file: 'Open another file…'") && src.includes("open_file: 'Andere Datei öffnen …'"))
+  }
+})
