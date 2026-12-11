@@ -46,7 +46,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
+import { fitDistance, summarizeParts, statsRows, hasSphericalHarmonicColor, defaultUp, extOf, fileAxisToView, GATE_BYTES, HARD_MAX_BYTES, inspect3mf, isStartText, isStartDocument, pickFile, stateLine, SUPPORTED_EXT, isGaussianSplatHeader, makeFormat, makeT, measureInfo, niceStep, partHue, pickLocale, presetDirection, presetScale, sniffTextFormat, textureBytes, textureTarget } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const locale = pickLocale(orca.locale || navigator.language)
@@ -1132,7 +1132,7 @@ function checkRows() {
 }
 /** Where a row of the Info card comes from: the file says it, the viewer's own setting, or it is worked out from the mesh (the default). */
 function statSource(label) {
-  const FILE = [t('s_name'), t('s_size'), t('s_texture')] // what the file itself says
+  const FILE = [t('s_name'), t('s_size'), t('s_texture'), t('s_parts'), t('s_objects')] // what the file itself says
   const DERIVED = [t('s_extent'), t('s_triangles'), t('s_vertices'), t('s_points'), t('s_height'), t('s_grid'), t('s_texmem'), t('s_load'), t('row_watertight'), t('row_volume'), t('row_area'), t('row_normals')] // worked out from the mesh or measured while loading
   const UI = [t('s_unit')] // a setting or a name of the viewer, no quantity of the file
   if (FILE.includes(label)) return 'file'
@@ -2418,11 +2418,11 @@ function onDocument(d) {
   incoming = { name: '', source: 'editor' }
   const c = d.content
   // "Close file…" is for the panel and the start file; in the editor tab of a project file there is nothing to close to (the tab is the file)
-  $('b-close').hidden = !(c.kind === 'text' && isStartText(c.text))
+  $('b-close').hidden = !(c.kind === 'text' && isStartDocument(c.text, d.fileType))
   if (c.kind === 'bytes') {
     load(String(d.fileType || '').replace(/^\./, '').toLowerCase(), c.bytes, seq)
   } else if (c.kind === 'text') {
-    if (isStartText(c.text)) return startOrRestore() // the start file ("new 3D viewer"): an empty page that takes dropped files
+    if (isStartDocument(c.text, d.fileType)) return startOrRestore() // the start file ("new 3D viewer"): an empty page that takes dropped files
     // Orca gives text files (OBJ, ASCII PLY, ASCII STL) to the text editor, without the file name: tell the format by content.
     const declared = String(d.fileType || '').replace(/^\./, '').toLowerCase()
     const type = TEXT_TYPES.includes(declared) ? declared : sniffTextFormat(c.text) // the type Orca names, when it names one we read as text
@@ -2435,7 +2435,7 @@ function onDocument(d) {
 }
 
 // ---------- start page, drop and file picker ----------
-// A file dropped or picked arrives through the browser File API, so Orca's 50 MB limit for files it hands to an editor does not apply.
+// A file dropped or picked arrives through the browser File API, so Orca's size limit for files it hands to an editor (50 MiB for every format) does not apply.
 const FORMAT_LIST = SUPPORTED_EXT.map((e) => '.' + e).join(' ')
 let pendingFile = null // a big file waiting for "Load anyway"
 let pendingList = [] // everything that was dropped with it (a .gltf needs its neighbours again)

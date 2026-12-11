@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { LIMITS } from '../editor/threemf.js'
 import { zipSync, strToU8 } from '../editor/vendor/addons/libs/fflate.module.js'
-import { presetScale, summarizeParts, statsRows, fitDistance, hasSphericalHarmonicColor, isStartText, extOf, pickFile, SUPPORTED_EXT, GATE_BYTES, HARD_MAX_BYTES, stateLine, sniffTextFormat, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, defaultUp, inspect3mf, isGaussianSplatHeader, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, textureTarget, textureBytes } from '../editor/lib.js'
+import { presetScale, summarizeParts, statsRows, fitDistance, hasSphericalHarmonicColor, isStartText, isStartDocument, extOf, pickFile, SUPPORTED_EXT, GATE_BYTES, HARD_MAX_BYTES, stateLine, sniffTextFormat, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, defaultUp, inspect3mf, isGaussianSplatHeader, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, textureTarget, textureBytes } from '../editor/lib.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const editor = join(here, '..', 'editor')
@@ -373,4 +373,38 @@ test('statsRows: textures, objects of a 3MF and point clouds', () => {
 test('the x-ray material keeps its back faces whatever the "Back faces" switch says (viewer honours keepSide)', () => {
   assert.match(readFileSync(join(editor, 'shared/shading.js'), 'utf8'), /xray\.userData\.keepSide = true/)
   assert.match(readFileSync(join(editor, 'viewer.js'), 'utf8'), /m\.userData\.keepSide \? m\.side : state\.back/)
+})
+
+test('every row the Info list can show has an origin in statSource (no "no origin declared" console error for Parts or Objects)', () => {
+  // viewer.js is a browser script (no exports), so the three lists of statSource are read from its source
+  const src = readFileSync(join(editor, 'viewer.js'), 'utf8')
+  const body = src.slice(src.indexOf('function statSource('), src.indexOf('function updateFilesCard'))
+  const declared = new Set([...body.matchAll(/t\('(\w+)'\)/g)].map((m) => m[1]))
+  const base = {
+    t: makeT('en'), fmt: String, fmtMB: String, fmtLen: String, dur: String,
+    tris: 12, verts: 36, pts: 5, partCount: 3, unit: { short: 'mm', label: 'Millimeters' },
+    size: { x: 1, y: 1, z: 1 }, bounds: { min: { y: 0 }, max: { y: 1 } }, gridStep: 1, checks: [], textures: [{ w: 4, h: 2 }], ms: 1,
+  }
+  const keysOf = (label) => Object.entries(STRINGS.en).filter(([, v]) => v === label).map(([k]) => k) // two keys may share a text
+  for (const type of ['glb', '3mf', 'stl', 'obj', 'gcode', 'ply', 'xyz', 'splat']) {
+    for (const [label] of statsRows({ ...base, fileInfo: { name: `a.${type}`, bytes: 1, type } })) {
+      assert.ok(keysOf(label).some((k) => declared.has(k)), `${type}: the row "${label}" (${keysOf(label)}) is in none of the three lists of statSource`)
+    }
+  }
+})
+
+test('a new, empty start file shows the invitation, not "no geometry"; an empty model file still says what it is', () => {
+  assert.ok(isStartDocument('', '.3dview'))
+  assert.ok(isStartDocument('  \n', '3dview'))
+  assert.ok(isStartDocument('', ''))
+  assert.ok(isStartDocument('3dview-start\n', '.3dview'))
+  assert.ok(!isStartDocument('', '.obj'))
+  assert.ok(!isStartDocument('v 0 0 0', '.3dview'))
+  // that the viewer really shows the start page for such a file is run in the browser: node dev/e2e-start.mjs
+})
+
+test('messages name only buttons that exist: the open button is "Open another file…" / "Andere Datei öffnen …"', () => {
+  const src = readFileSync(new URL('../editor/lib.js', import.meta.url), 'utf8')
+  assert.ok(src.includes("open_file: 'Open another file…'") && src.includes("open_file: 'Andere Datei öffnen …'"))
+  assert.doesNotMatch(src, /Open file …|use Open file|oder Datei öffnen …/)
 })

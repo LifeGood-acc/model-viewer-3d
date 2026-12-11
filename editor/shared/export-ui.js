@@ -5,7 +5,7 @@
 // "Create copy" builds the bytes and shows their size; "Save as …" then hands them to Orca's Save dialog (files.saveAs). Two steps
 // because files.saveAs needs a fresh click and building a large file can take longer than a click stays fresh. The original file is
 // never touched: the section only ever makes copies.
-import { estimateBytes, FORMATS, sizeVerdict, suggestName } from './export.js'
+import { estimateBytes, FORMATS, MiB, openLimit, sizeVerdict, suggestName } from './export.js'
 import { recordTurntable, recorderMime, renderPng } from './export-three.js'
 
 const MAX_COMPRESS_MEMORY = 2.2 * 1024 * 1024 * 1024 // beyond this a tab is likely to run out of memory while compressing
@@ -215,10 +215,10 @@ export function initExportUi(ctx) {
         return
       }
       const name = suggestName(source, fmt, String(source).split('.').pop().toLowerCase() === FORMATS[fmt].ext)
-      const verdict = sizeVerdict(bytes.length)
+      const verdict = sizeVerdict(bytes.length, fmt)
       // a copy the Save dialog would refuse is not kept in memory
       job = { format: fmt, name, mime: FORMATS[fmt].mime, bytes: verdict === 'too-large' ? null : bytes, verdict }
-      setResult(t('ex_ready', { name, size: fmtMB(bytes.length) }), report ? reportLines(report, ctx.counts($('ex-visible').checked), bytes.length) : [], t({ opens: 'ex_verdict_opens', 'no-open': 'ex_verdict_noopen', 'too-large': 'ex_verdict_toolarge' }[verdict]))
+      setResult(t('ex_ready', { name, size: fmtMB(bytes.length) }), report ? reportLines(report, ctx.counts($('ex-visible').checked), bytes.length) : [], t({ opens: 'ex_verdict_opens', 'no-open': 'ex_verdict_noopen', 'too-large': 'ex_verdict_toolarge' }[verdict], { limit: openLimit(fmt) / MiB }))
       // console.warn on purpose: `orca plugin logs` keeps warnings and errors only, and it is the one channel an agent can read
       console.warn(`${pluginName}-export ${JSON.stringify({ state: 'ready', format: fmt, bytes: bytes.length, verdict: job.verdict, ms: Math.round(performance.now() - t0) })}`)
     } catch (e) {

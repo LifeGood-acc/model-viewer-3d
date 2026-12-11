@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inflateRawSync } from 'node:zlib'
-import { crc32, estimateBytes, exportRotation, rotateInPlace, sizeVerdict, suggestName, triangleCount, unitName3mf, weldExact, write3MF, writeGLB, writeOBJ, writePLY, writeSTL, zip, MiB, OPEN_MAX_BYTES, SAVE_MAX_BYTES } from '../editor/shared/export.js'
+import { crc32, estimateBytes, exportRotation, rotateInPlace, sizeVerdict, suggestName, triangleCount, unitName3mf, weldExact, write3MF, writeGLB, writeOBJ, writePLY, writeSTL, zip, MiB, OPEN_MAX_BYTES, SAVE_MAX_BYTES, openLimit } from '../editor/shared/export.js'
 
 // a unit cube as an indexed mesh (12 triangles, 8 vertices), counter-clockwise seen from outside
 const cube = (extra = {}) => ({
@@ -23,14 +23,19 @@ const soup = (p) => {
 }
 const cloud = { name: 'Cloud', kind: 'points', positions: new Float32Array([0, 0, 0, 2, 2, 2, 3, 1, 0]), indices: null, normals: null, colors: new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255]), color: null }
 
-test('size verdicts follow what Orca can open and what the Save dialog takes', () => {
+test('size verdicts follow what Orca can open in a tab (50 MiB, every format) and what the Save dialog takes (64 MiB)', () => {
+  // measured in the Orca window (1.4.305, 11 Dec 2026): a binary STL of 54.9 MB is refused by the tab, one of 45 MB opens
   assert.equal(OPEN_MAX_BYTES, 50 * MiB)
   assert.ok(SAVE_MAX_BYTES < 64 * MiB && SAVE_MAX_BYTES > 63 * MiB)
   assert.equal(sizeVerdict(0), 'opens')
-  assert.equal(sizeVerdict(50 * MiB), 'opens')
-  assert.equal(sizeVerdict(50 * MiB + 1), 'no-open')
-  assert.equal(sizeVerdict(SAVE_MAX_BYTES), 'no-open')
-  assert.equal(sizeVerdict(SAVE_MAX_BYTES + 1), 'too-large')
+  for (const f of ['obj', 'glb', 'glbc', 'stl', 'ply', '3mf', 'png', 'webm', undefined]) {
+    assert.equal(openLimit(f), 50 * MiB, String(f))
+    assert.equal(sizeVerdict(50 * MiB, f), 'opens', String(f))
+    assert.equal(sizeVerdict(50 * MiB + 1, f), 'no-open', String(f))
+    assert.equal(sizeVerdict(Math.round(54.9 * 1000 * 1000), f), 'no-open', String(f) + ' (the 54.9 MB STL of the window test)')
+    assert.equal(sizeVerdict(SAVE_MAX_BYTES, f), 'no-open', String(f))
+    assert.equal(sizeVerdict(SAVE_MAX_BYTES + 1, f), 'too-large', String(f))
+  }
 })
 
 test('up rotations: file up to copy up', () => {
@@ -246,4 +251,16 @@ test('GLB: a part with only vertex colors keeps a white factor (glTF multiplies 
   assert.equal(json.meshes.length, 2, 'the NaN part is skipped')
   assert.deepEqual(json.materials[json.meshes[0].primitives[0].material].pbrMetallicRoughness.baseColorFactor, [1, 1, 1, 1])
   assert.equal(json.accessors[json.meshes[1].primitives[0].indices].count, 3)
+})
+
+test('the size verdict names the real button (Open another file… / Andere Datei öffnen …), not a button that does not exist', async () => {
+  const { EXPORT_STRINGS } = await import('../editor/shared/export-strings.js')
+  assert.match(EXPORT_STRINGS.en.ex_verdict_noopen, /Open another file…/)
+  assert.match(EXPORT_STRINGS.de.ex_verdict_noopen, /„Andere Datei öffnen …“/)
+  const { existsSync, readFileSync } = await import('node:fs')
+  const lib = new URL('../editor/lib.js', import.meta.url)
+  if (existsSync(lib)) { // the viewers: the labels are the ones of the start page
+    const src = readFileSync(lib, 'utf8')
+    assert.ok(src.includes("open_file: 'Open another file…'") && src.includes("open_file: 'Andere Datei öffnen …'"))
+  }
 })

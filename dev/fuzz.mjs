@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Fuzz test: feeds randomly damaged copies of the samples to the viewer (in Chrome, through the harness) and checks that
 // every one ends as "ok" or "error" (a message), with no uncaught exception and no hang.
-//   node dev/fuzz.mjs [variantsPerFile=30] [seed=1]        needs Google Chrome (or set CHROME) and python3
+//   node dev/fuzz.mjs [variantsPerFile=30] [seed=1]        needs the headless shell of Playwright (or set CHROME) and python3
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserPath } from './browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 // the samples are generated (not committed): into a temporary folder, so nothing lands in the plugin folder
@@ -44,7 +45,7 @@ if (process.env.FUZZ_KEEP) execFileSync('cp', ['-R', dir, process.env.FUZZ_KEEP]
 const port = 8900 + int(80)
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
 const chromePort = 9400 + int(80)
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+const chrome = spawn(browserPath(), [
   '--headless=new', `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
 ], { stdio: 'ignore' })

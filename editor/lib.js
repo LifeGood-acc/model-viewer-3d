@@ -235,7 +235,7 @@ export const STRINGS = {
     obj_bad_faces: '{n} triangle(s) were left out: their faces name vertices that are not in the file.',
     why_memory: 'There is not enough memory to read this file here.',
     why_damaged: 'The file is damaged (its structure does not match what it says about itself).',
-    binary_as_text: 'This looks like a binary file that Orca handed over as text, so it cannot be read faithfully. Drop the file onto the view (or use Open file …) instead.',
+    binary_as_text: 'This looks like a binary file that Orca handed over as text, so it cannot be read faithfully. Drop the file onto the view (or use Open another file…) instead.',
     unexpected_error: 'Something went wrong: {why}',
     ply_short: 'The PLY header promises {declared} data lines but the file has {actual}: it is cut off or its counts are wrong, so what is shown may be incomplete or wrong.',
     xyz_comma: '{n} line(s) had a decimal comma and were read as such.',
@@ -512,7 +512,7 @@ export const STRINGS = {
     obj_bad_faces: '{n} Dreieck(e) wurden ausgelassen: ihre Flächen nennen Eckpunkte, die nicht in der Datei stehen.',
     why_memory: 'Für diese Datei reicht der Speicher hier nicht.',
     why_damaged: 'Die Datei ist beschädigt (ihr Aufbau passt nicht zu dem, was sie über sich sagt).',
-    binary_as_text: 'Das sieht nach einer Binärdatei aus, die Orca als Text übergeben hat, sie lässt sich so nicht getreu lesen. Die Datei stattdessen auf die Ansicht ziehen (oder Datei öffnen …).',
+    binary_as_text: 'Das sieht nach einer Binärdatei aus, die Orca als Text übergeben hat, sie lässt sich so nicht getreu lesen. Die Datei stattdessen auf die Ansicht ziehen (oder Andere Datei öffnen …).',
     unexpected_error: 'Etwas ist schiefgegangen: {why}',
     ply_short: 'Der PLY-Kopf verspricht {declared} Datenzeilen, die Datei hat aber {actual}: sie ist abgeschnitten oder die Zahlen stimmen nicht, das Gezeigte kann unvollständig oder falsch sein.',
     xyz_comma: '{n} Zeile(n) hatten ein Dezimalkomma und wurden so gelesen.',
@@ -833,6 +833,13 @@ export function pickFile(files, supported) {
 /** The start file Orca opens for "new 3D viewer" (a tiny text file): first line is the marker. */
 export function isStartText(text) {
   return /^\uFEFF?\s*3dview-start\b/.test(String(text).slice(0, 64))
+}
+
+/** The start file as Orca hands it over: the marker line, or (a new, still empty file) nothing but blanks while the file type names no model format. */
+export function isStartDocument(text, fileType) {
+  if (isStartText(text)) return true
+  const ext = String(fileType || '').replace(/^\./, '').toLowerCase()
+  return String(text).trim() === '' && !['obj', 'gltf', 'xyz', 'gcode', 'ply', 'stl', 'pcd', 'fbx'].includes(ext)
 }
 
 /** One line of state that an agent can read with `orca plugin logs`: what is on screen. */

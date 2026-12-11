@@ -17,27 +17,14 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
 import scene from './cover-scene.mjs'
+import { browserPath } from './browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const plugin = resolve(here, '..')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-// The browser binary: CHROME, else the newest Playwright headless shell.
-export function findChrome() {
-  if (process.env.CHROME) {
-    if (/\.app(\/|$)/.test(process.env.CHROME)) throw new Error('CHROME must be a headless browser binary, not an app bundle')
-    return process.env.CHROME
-  }
-  const base = join(homedir(), 'Library', 'Caches', 'ms-playwright')
-  const dirs = existsSync(base) ? readdirSync(base).filter((n) => n.startsWith('chromium_headless_shell-')).sort((a, b) => +b.split('-')[1] - +a.split('-')[1]) : []
-  for (const d of dirs) {
-    for (const sub of readdirSync(join(base, d))) {
-      const bin = join(base, d, sub, 'chrome-headless-shell')
-      if (existsSync(bin)) return bin
-    }
-  }
-  throw new Error('no headless browser: run `npx playwright install chromium-headless-shell` or set CHROME')
-}
+// The browser binary: dev/browser.mjs decides (CHROME, else the newest Playwright headless shell; links into an .app are refused too).
+export const findChrome = browserPath
 
 const freePort = () => new Promise((res, rej) => { const s = createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)) }) })
 

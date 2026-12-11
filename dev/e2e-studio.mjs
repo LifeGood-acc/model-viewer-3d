@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // End-to-end test of the Studio look in headless Chrome (the plugin's harness, no Orca): pixels of the real canvas.
-//   node dev/e2e-studio.mjs [model-file-in-the-samples (default bracket.stl)] [--perf]    needs Google Chrome (or set CHROME) and python3
+//   node dev/e2e-studio.mjs [model-file-in-the-samples (default bracket.stl)] [--perf]    needs the headless shell of Playwright (or set CHROME) and python3
 // Works in both viewers (it only uses what the shared Studio section puts on the page).
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserPath } from './browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const plugin = join(here, '..')
@@ -25,7 +26,7 @@ const rnd = Math.floor(Math.random() * 80)
 const port = 8900 + rnd
 const chromePort = 9400 + rnd
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+const chrome = spawn(browserPath(), [
   '--headless=new', `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
 ], { stdio: 'ignore' })

@@ -73,3 +73,21 @@ test('repository layout: the manifest is at the repository root and no catalog p
     // not a git work tree
   }
 })
+
+// every copy in editor/shared is the file in the canonical folder plugins/_shared, apart from its header line (the first line says "do not edit the copies")
+function canonicalShared() {
+  return [join(root, '..', '..', 'plugins', '_shared'), join(root, '..', '_shared'), join(root, '..', '..', '_shared')].find((p) => existsSync(join(p, 'sync-shared.sh')))
+}
+test('every editor/shared copy equals the canonical file in plugins/_shared (header line excepted)', (t) => {
+  const canon = canonicalShared()
+  if (!canon) return t.skip('no plugins/_shared next to this folder (a plain copy of the plugin): nothing to compare with')
+  const body = (p) => readFileSync(p, 'utf8').split('\n').slice(1).join('\n')
+  const dir = join(root, 'editor', 'shared')
+  const bad = []
+  for (const f of readdirSync(dir)) {
+    if (f === 'SHARED.sha256') continue
+    if (!existsSync(join(canon, f))) bad.push(`${f}: not in plugins/_shared`)
+    else if (body(join(dir, f)) !== body(join(canon, f))) bad.push(`${f}: differs from plugins/_shared`)
+  }
+  assert.deepEqual(bad, [], 'run plugins/_shared/sync-shared.sh and commit the copies')
+})
