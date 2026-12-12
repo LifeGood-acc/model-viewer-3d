@@ -8,8 +8,10 @@
 // triangulated, and the colour, metalness and roughness of each material's Principled BSDF. What it does not read: modifiers (they are
 // counted, not applied), shape keys, armatures, curves, textures, animation (the saved frame is shown), camera and lights (counted).
 //
-// Checked against: a real Blender 4.3 file (see the docs); the 2.8x-3.5 mesh layouts (MVert, MLoop, MPoly) and 4.4+ field names are
-// handled from the format description and tested with files built in the tests, not with real files of those versions.
+// Checked against: a real Blender 4.3 file (see the docs); the 2.8x-3.5 mesh layouts (MVert, MLoop, MPoly), 32-bit pointers, big endian and the
+// 4.4+ field names (verts_num, faces_num, corners_num, face_offset_indices) are handled from the format description and tested with files built
+// in the tests, not with real files of those versions. Memory: the unpacked size (600 MB) plus up to 8e6 triangles as JS arrays can need several
+// hundred MB more. Pointers are read as lo + hi * 2^32 (exact below 2^53, true for real addresses).
 import { gunzipSync, Gunzip } from './vendor/addons/libs/fflate.module.js'
 import { zstdDecompress, isZstd, ZstdError } from './zstd.js'
 
@@ -461,7 +463,7 @@ function layersOf(r, meshBase, cd) {
 }
 
 function readMeshData(r, b) {
-  const nv = r.int(b.data, 'Mesh', 'totvert', 0)
+  const nv = r.int(b.data, 'Mesh', 'totvert') ?? r.int(b.data, 'Mesh', 'verts_num', 0)
   const nf = r.int(b.data, 'Mesh', 'totpoly') ?? r.int(b.data, 'Mesh', 'faces_num', 0)
   const nc = r.int(b.data, 'Mesh', 'totloop') ?? r.int(b.data, 'Mesh', 'corners_num', 0)
   if (nv < 0 || nf < 0 || nc < 0 || nv > LIMITS.maxMeshVertices || nc > LIMITS.maxMeshVertices * 4) throw new BlendError('blend_too_large', { what: 'mesh' })
@@ -544,6 +546,7 @@ function readMeshData(r, b) {
       }
     } else if (nf > 0) throw new BlendError('blend_corrupt', { stage: 'faces-missing' })
   }
+  if (faceStart[0] !== 0) throw new BlendError('blend_corrupt', { stage: 'face-range' })
   for (let i = 0; i < nf; i++) if (faceStart[i + 1] < faceStart[i] || faceStart[i + 1] > nc) throw new BlendError('blend_corrupt', { stage: 'face-range' })
   // smooth shading: "sharp_face" (3.6+; a face is smooth unless it is listed), else the flag read above, else flat
   const sf = fl.find((l) => l.type === CD_PROP_BOOL && l.name === 'sharp_face' && l.data)
@@ -589,7 +592,8 @@ function triangulate(pos, cv, s, n, tri) {
   const ay = Math.abs(ny)
   const az = Math.abs(nz)
   const drop = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2
-  const sign = (drop === 0 ? nx : drop === 1 ? ny : nz) < 0 ? -1 : 1
+  // u,v = (y,z) / (x,z) / (x,y): only the (x,z) projection is mirrored against its axis, so +Y turns the sign
+  const sign = (drop === 0 ? nx : drop === 1 ? -ny : nz) < 0 ? -1 : 1
   const u = (i) => pos[cv[s + i] * 3 + (drop === 0 ? 1 : 0)]
   const v = (i) => pos[cv[s + i] * 3 + (drop === 2 ? 1 : 2)]
   const area2 = (a, b, c) => sign * ((u(b) - u(a)) * (v(c) - v(a)) - (v(b) - v(a)) * (u(c) - u(a)))
@@ -827,8 +831,9 @@ export function readBlend(bytes) {
     const parent = o.parent >= 0 ? remap.get(o.parent) : -1
     let m = o.parent >= 0 ? mul(o.parentinv, o.local) : o.local
     if (parent < 0) m = mul(Z_UP_TO_Y_UP, m) // the roots turn the whole file from Z up to Y up
-    return { name: o.name, kind: o.kind, parent: parent === undefined ? -1 : parent, matrix: m, parts: o.parts }
+    return { name: o.name, kind: o.kind, parent: parent === undefined ? -1 : parent, matrix: m, parts: o.parts, backdrop: false }
   })
+  markBackdrops(result, meshes)
   const materials = new Set()
   for (const o of result) for (const p of o.parts) if (p.material) materials.add(p.material.name)
   return {
@@ -849,4 +854,54 @@ export function countDrawnTriangles(res) {
   let n = 0
   for (const o of res.objects) for (const p of o.parts) n += res.meshes.get(p.key).idx.length / 3
   return n
+}
+
+// A huge helper surface (a 200 m backdrop plane, a ground) makes the real model look tiny and wrecks the view. An object whose world size is more
+// than BACKDROP_FACTOR times the median of all mesh objects (with at least 3 mesh objects, and some left over) gets `backdrop: true`: the viewer
+// starts it hidden, keeps it out of the framing and says so. It stays in the file, in the part tree and in the export once switched on.
+export const BACKDROP_FACTOR = 20
+function markBackdrops(objs, meshes) {
+  const boxes = new Map()
+  const boxOf = (key) => {
+    if (!boxes.has(key)) {
+      const pos = meshes.get(key).pos
+      const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+      for (let i = 0; i < pos.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          b[k] = Math.min(b[k], pos[i + k])
+          b[3 + k] = Math.max(b[3 + k], pos[i + k])
+        }
+      }
+      boxes.set(key, b)
+    }
+    return boxes.get(key)
+  }
+  const diags = []
+  objs.forEach((o, i) => {
+    if (!o.parts.length) return
+    let m = o.matrix
+    for (let p = o.parent, d = 0; p >= 0 && d < LIMITS.maxParentDepth; p = objs[p].parent, d++) m = mul(objs[p].matrix, m)
+    const lo = [Infinity, Infinity, Infinity]
+    const hi = [-Infinity, -Infinity, -Infinity]
+    for (const part of o.parts) {
+      const b = boxOf(part.key)
+      if (!Number.isFinite(b[0])) continue
+      for (let c = 0; c < 8; c++) {
+        const v = [c & 1 ? b[3] : b[0], c & 2 ? b[4] : b[1], c & 4 ? b[5] : b[2]]
+        for (let r = 0; r < 3; r++) {
+          const x = m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r]
+          lo[r] = Math.min(lo[r], x)
+          hi[r] = Math.max(hi[r], x)
+        }
+      }
+    }
+    if (Number.isFinite(lo[0])) diags.push({ i, d: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) })
+  })
+  if (diags.length < 3) return
+  const sorted = diags.map((x) => x.d).sort((a, b) => a - b)
+  const median = sorted[sorted.length >> 1]
+  if (!(median > 0)) return
+  const big = diags.filter((x) => x.d > median * BACKDROP_FACTOR)
+  if (!big.length || big.length === diags.length) return
+  for (const x of big) objs[x.i].backdrop = true
 }

@@ -710,6 +710,8 @@ function buildBlendGroup(buf) {
   if (n.texturedMaterials) fileNotes.push(t('blend_textured', { n: n.texturedMaterials }))
   if (n.instances) fileNotes.push(t('blend_instances', { n: n.instances }))
   if (n.noMaterial) fileNotes.push(t('blend_no_material', { n: n.noMaterial }))
+  const backdrops = res.objects.filter((o) => o.backdrop)
+  if (backdrops.length) fileNotes.push(t('blend_backdrop', { n: backdrops.length, names: backdrops.map((o) => o.name).slice(0, 4).join(', ') }))
   const geos = new Map()
   const mats = new Map()
   const material = (m) => {
@@ -743,6 +745,7 @@ function buildBlendGroup(buf) {
       }
       const mesh = new THREE.Mesh(geo, material(p.material))
       mesh.name = o.parts.length > 1 && p.material ? `${o.name} · ${p.material.name}` : o.name
+      if (o.backdrop) mesh.userData.startHidden = mesh.userData.backdrop = true // a huge helper surface: off at the start, not part of the framing
       g.add(mesh)
     })
     return g
@@ -1103,7 +1106,9 @@ function fitBounds() {
   if (studioUi) studioUi.studio.spin.stop() // bounds are measured with the model standing still
   modelRoot.updateMatrixWorld(true)
   boundsBox = new THREE.Box3()
-  for (const p of parts) {
+  const framed = parts.filter((p) => !(p.obj.userData && p.obj.userData.backdrop))
+  const fitParts = framed.length ? framed : parts // a file made only of backdrops frames them after all
+  for (const p of fitParts) {
     p.obj.updateWorldMatrix(true, false)
     const g = p.obj.geometry
     if (!g.boundingBox) g.computeBoundingBox()
@@ -1114,7 +1119,7 @@ function fitBounds() {
   diag = Math.max(size.length(), 1e-6)
   const inv = modelRoot.matrixWorld.clone().invert()
   const fb = new THREE.Box3()
-  for (const p of parts) fb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(p.obj.matrixWorld)))
+  for (const p of fitParts) fb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(p.obj.matrixWorld)))
   fb.getSize(fileSize)
 }
 

@@ -8,14 +8,19 @@ import { readBlend, BlendError, LIMITS, unpack } from '../editor/blend.js'
 
 // ---------- a small writer for .blend files ----------
 const SIZES = { char: 1, uchar: 1, short: 2, ushort: 2, int: 4, uint: 4, float: 4, void: 0 }
-const PTR = 8
+const ENC = { ptr: 8, be: false, v44: false } // what the writer produces: pointer size, byte order, Blender 4.4 field names (File() sets it)
+const wI32 = (b, v, o = 0) => (ENC.be ? b.writeInt32BE(v, o) : b.writeInt32LE(v, o))
+const wU32 = (b, v, o = 0) => (ENC.be ? b.writeUInt32BE(v, o) : b.writeUInt32LE(v, o))
+const wI16 = (b, v, o = 0) => (ENC.be ? b.writeInt16BE(v, o) : b.writeInt16LE(v, o))
+const wF32 = (b, v, o = 0) => (ENC.be ? b.writeFloatBE(v, o) : b.writeFloatLE(v, o))
+const wPtr = (b, v, o = 0) => (ENC.ptr === 8 ? (ENC.be ? b.writeBigUInt64BE(BigInt(v), o) : b.writeBigUInt64LE(BigInt(v), o)) : wU32(b, v, o))
 function makeDna(defs) {
   const sizeOf = new Map(Object.entries(SIZES))
   const structs = []
   const fieldSize = (type, name) => {
     let count = 1
     for (const m of name.matchAll(/\[(\d+)\]/g)) count *= Number(m[1])
-    return (name.startsWith('*') ? PTR : sizeOf.get(type)) * count
+    return (name.startsWith('*') ? ENC.ptr : sizeOf.get(type)) * count
   }
   for (const [name, fields] of defs) {
     let size = 0
@@ -39,7 +44,7 @@ function makeDna(defs) {
   const parts = []
   const w32 = (v) => {
     const b = Buffer.alloc(4)
-    b.writeInt32LE(v)
+    wI32(b, v)
     parts.push(b)
   }
   const tag = (s) => parts.push(Buffer.from(s))
@@ -59,7 +64,7 @@ function makeDna(defs) {
   tag('TLEN')
   for (const t of types) {
     const b = Buffer.alloc(2)
-    b.writeInt16LE(sizeOf.get(t))
+    wI16(b, sizeOf.get(t))
     parts.push(b)
   }
   const len = parts.reduce((a, b) => a + b.length, 0)
@@ -68,11 +73,11 @@ function makeDna(defs) {
   w32(strc.length)
   for (const s of strc) {
     const b = Buffer.alloc(4 + s.f.length * 4)
-    b.writeInt16LE(s.t, 0)
-    b.writeInt16LE(s.f.length, 2)
+    wI16(b, s.t, 0)
+    wI16(b, s.f.length, 2)
     s.f.forEach(([t, n], i) => {
-      b.writeInt16LE(t, 4 + i * 4)
-      b.writeInt16LE(n, 6 + i * 4)
+      wI16(b, t, 4 + i * 4)
+      wI16(b, n, 6 + i * 4)
     })
     parts.push(b)
   }
@@ -104,9 +109,17 @@ const DEFS = [
 // "Mesh" of an older Blender (2.8x to 3.5) has no poly_offset_indices: the writer swaps its definition in.
 const defsFor = (old) => DEFS.filter((d) => d[0] !== (old ? 'Mesh' : 'MeshOld')).map((d) => (d[0] === 'MeshOld' ? ['Mesh', d[1]] : d))
 
+// Blender 4.4 renamed the counters and the face offsets of a mesh
+const NAMES44 = { totvert: 'verts_num', totpoly: 'faces_num', totloop: 'corners_num', poly_offset_indices: 'face_offset_indices' }
+const rename44 = (defs) => defs.map(([n, fields]) => (n === 'Mesh' ? [n, fields.map(([t, f]) => [t, f.replace(/^(\*?)(\w+)/, (_, star, id) => star + (NAMES44[id] || id))])] : [n, fields]))
+const key = (o, f) => (f in o ? f : NAMES44[f])
+
 class File {
-  constructor({ old = false, ptr = 8, extra = (d) => d } = {}) {
-    this.dna = makeDna(extra(defsFor(old)))
+  constructor({ old = false, ptr = 8, be = false, v44 = false, extra = (d) => d } = {}) {
+    ENC.ptr = ptr
+    ENC.be = be
+    ENC.v44 = v44
+    this.dna = makeDna(extra(v44 ? rename44(defsFor(old)) : defsFor(old)))
     this.blocks = []
     this.next = 0x10000
     this.old = old
@@ -124,26 +137,26 @@ class File {
     const api = {
       b,
       o,
-      i32: (f, v) => b.writeInt32LE(v, o[f]),
-      i16: (f, v) => b.writeInt16LE(v, o[f]),
-      u8: (f, v) => b.writeUInt8(v, o[f]),
-      f32: (f, ...v) => v.forEach((x, i) => b.writeFloatLE(x, o[f] + i * 4)),
-      ptr: (f, v) => b.writeBigUInt64LE(BigInt(v), o[f]),
-      str: (f, s) => b.write(s, o[f]),
+      i32: (f, v) => wI32(b, v, o[key(o, f)]),
+      i16: (f, v) => wI16(b, v, o[key(o, f)]),
+      u8: (f, v) => b.writeUInt8(v, o[key(o, f)]),
+      f32: (f, ...v) => v.forEach((x, i) => wF32(b, x, o[key(o, f)] + i * 4)),
+      ptr: (f, v) => wPtr(b, v, o[key(o, f)]),
+      str: (f, s) => b.write(s, o[key(o, f)]),
       idname: (s) => b.write(s, o.id + self.dna.offsets('ID').o.name)
     }
     fill(api)
     return this.alloc(code, b)
   }
   build() {
-    const parts = [Buffer.from('BLENDER-v403')]
+    const parts = [Buffer.from(`BLENDER${ENC.ptr === 8 ? '-' : '_'}${ENC.be ? 'V' : 'v'}403`)]
     const block = (code, old, bytes, sdna) => {
-      const h = Buffer.alloc(24)
+      const h = Buffer.alloc(16 + ENC.ptr)
       h.write(code, 0)
-      h.writeUInt32LE(bytes.length, 4)
-      h.writeBigUInt64LE(BigInt(old), 8)
-      h.writeUInt32LE(sdna, 16)
-      h.writeUInt32LE(1, 20)
+      wU32(h, bytes.length, 4)
+      wPtr(h, old, 8)
+      wU32(h, sdna, 8 + ENC.ptr)
+      wU32(h, 1, 12 + ENC.ptr)
       parts.push(h, bytes)
     }
     for (const b of this.blocks) block(b.code, b.old, b.bytes, b.sdna)
@@ -153,22 +166,22 @@ class File {
   }
 }
 
-const f32 = (...v) => Buffer.from(new Float32Array(v).buffer)
-const i32 = (...v) => Buffer.from(new Int32Array(v).buffer)
+const f32 = (...v) => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => wF32(b, x, i * 4)); return b }
+const i32 = (...v) => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => wI32(b, x, i * 4)); return b }
 function layers(f, list) {
   const { o, size } = f.dna.offsets('CustomDataLayer')
   const b = Buffer.alloc(size * list.length)
   list.forEach((l, i) => {
-    b.writeInt32LE(l.type, i * size + o.type)
+    wI32(b, l.type, i * size + o.type)
     b.write(l.name || '', i * size + o.name)
-    b.writeBigUInt64LE(BigInt(l.data), i * size + o.data)
+    wPtr(b, l.data, i * size + o.data)
   })
   return f.alloc('DATA', b)
 }
 function customData(api, field, layersPtr, n) {
   const { o } = api.dna.offsets('CustomData')
-  api.b.writeBigUInt64LE(BigInt(layersPtr), api.o[field] + o.layers)
-  api.b.writeInt32LE(n, api.o[field] + o.totlayer)
+  wPtr(api.b, layersPtr, api.o[field] + o.layers)
+  wI32(api.b, n, api.o[field] + o.totlayer)
 }
 function material(f, name, { color = [0.8, 0.8, 0.8], metal = 0, rough = 0.5, alpha = 1, nodes = true } = {}) {
   const sock = (id, kind, value) => {
@@ -184,13 +197,13 @@ function material(f, name, { color = [0.8, 0.8, 0.8], metal = 0, rough = 0.5, al
     // link the sockets in a chain through their "next" pointers
     const sb = socks.map((p) => f.blocks.find((b) => b.old === p))
     sb.forEach((b, i) => {
-      if (i + 1 < socks.length) b.bytes.writeBigUInt64LE(BigInt(socks[i + 1]), 0)
+      if (i + 1 < socks.length) wPtr(b.bytes, socks[i + 1], 0)
     })
     const node = f.struct('DATA', 'bNode', (a) => {
       a.str('idname', 'ShaderNodeBsdfPrincipled')
-      a.b.writeBigUInt64LE(BigInt(socks[0]), a.o.inputs)
+      wPtr(a.b, socks[0], a.o.inputs)
     })
-    tree = f.struct('DATA', 'bNodeTree', (a) => a.b.writeBigUInt64LE(BigInt(node), a.o.nodes))
+    tree = f.struct('DATA', 'bNodeTree', (a) => wPtr(a.b, node, a.o.nodes))
   }
   return f.struct('MA', 'Material', (a) => {
     a.idname('MA' + name)
@@ -205,7 +218,7 @@ function material(f, name, { color = [0.8, 0.8, 0.8], metal = 0, rough = 0.5, al
   })
 }
 function objectBlock(f, name, { type = 1, parent = 0, data = 0, loc = [0, 0, 0], size = [1, 1, 1], rot = [0, 0, 0], rotmode = 1, mats = [], quat = [1, 0, 0, 0], parentinv = null, modifiers = false } = {}) {
-  const matsPtr = mats.length ? f.alloc('DATA', Buffer.concat(mats.map((m) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(m)); return b }))) : 0
+  const matsPtr = mats.length ? f.alloc('DATA', Buffer.concat(mats.map((m) => { const b = Buffer.alloc(ENC.ptr); wPtr(b, m); return b }))) : 0
   const matbits = mats.length ? f.alloc('DATA', Buffer.alloc(mats.length)) : 0
   const mod = modifiers ? f.alloc('DATA', Buffer.alloc(16)) : 0
   return f.struct('OB', 'Object', (a) => {
@@ -224,7 +237,7 @@ function objectBlock(f, name, { type = 1, parent = 0, data = 0, loc = [0, 0, 0],
     a.f32('dquat', 1, 0, 0, 0)
     a.i16('rotmode', rotmode)
     a.f32('parentinv', ...(parentinv || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))
-    if (mod) a.b.writeBigUInt64LE(BigInt(mod), a.o.modifiers)
+    if (mod) wPtr(a.b, mod, a.o.modifiers)
   })
 }
 // A mesh of the layout of Blender 3.6 and newer (attributes: position, .corner_vert, face offsets, sharp_face, material_index).
@@ -241,7 +254,7 @@ function newMesh(f, name, verts, faces, { sharp = null, matIndex = null, mats = 
   if (sharp) pl.push({ type: 50, name: 'sharp_face', data: f.alloc('DATA', Buffer.from(sharp)) })
   if (matIndex) pl.push({ type: 11, name: 'material_index', data: f.alloc('DATA', i32(...matIndex)) })
   const pLayers = pl.length ? layers(f, pl) : 0
-  const matsPtr = mats.length ? f.alloc('DATA', Buffer.concat(mats.map((m) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(m)); return b }))) : 0
+  const matsPtr = mats.length ? f.alloc('DATA', Buffer.concat(mats.map((m) => { const b = Buffer.alloc(ENC.ptr); wPtr(b, m); return b }))) : 0
   return f.struct('ME', 'Mesh', (a) => {
     a.idname('ME' + name)
     a.i32('totvert', verts.length)
@@ -358,19 +371,19 @@ test('the mesh layout of Blender 2.8x to 3.5 (MVert, MLoop, MPoly) is read', () 
   const verts = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
   const mv = Buffer.alloc(4 * f.dna.offsets('MVert').size)
   const sz = f.dna.offsets('MVert').size
-  verts.forEach((v, i) => v.forEach((x, k) => mv.writeFloatLE(x, i * sz + k * 4)))
+  verts.forEach((v, i) => v.forEach((x, k) => wF32(mv, x, i * sz + k * 4)))
   const ml = i32(0, 0, 1, 0, 2, 0, 3, 0)
   const mp = Buffer.alloc(f.dna.offsets('MPoly').size)
-  mp.writeInt32LE(0, 0)
-  mp.writeInt32LE(4, 4)
-  mp.writeInt16LE(1, 8) // mat_nr
+  wI32(mp, 0, 0)
+  wI32(mp, 4, 4)
+  wI16(mp, 1, 8) // mat_nr
   mp.writeInt8(1, 10) // ME_SMOOTH
   const l0 = layers(f, [{ type: 0, name: '', data: f.alloc('DATA', mv) }])
   const l1 = layers(f, [{ type: 26, name: '', data: f.alloc('DATA', ml) }])
   const l2 = layers(f, [{ type: 25, name: '', data: f.alloc('DATA', mp) }])
   const m1 = material(f, 'A', { nodes: false, color: [0.1, 0.2, 0.3], metal: 0.5, rough: 0.7 })
   const m2 = material(f, 'B', { nodes: false, color: [0.9, 0.8, 0.7] })
-  const matsPtr = f.alloc('DATA', Buffer.concat([m1, m2].map((m) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(m)); return b })))
+  const matsPtr = f.alloc('DATA', Buffer.concat([m1, m2].map((m) => { const b = Buffer.alloc(ENC.ptr); wPtr(b, m); return b })))
   const me = f.struct('ME', 'Mesh', (a) => {
     a.idname('MEOld')
     a.i32('totvert', 4)
@@ -410,7 +423,7 @@ test('a shared mesh is read once; parent cycles and missing parents do not hang'
   const a = objectBlock(f, 'A', { data: cube })
   const b = objectBlock(f, 'B', { data: cube, parent: a })
   // A is made a child of B: a cycle
-  f.blocks.find((x) => x.old === a).bytes.writeBigUInt64LE(BigInt(b), f.dna.offsets('Object').o.parent)
+  wPtr(f.blocks.find((x) => x.old === a).bytes, b, f.dna.offsets('Object').o.parent)
   objectBlock(f, 'Orphan', { data: cube, parent: 0xdead0000 })
   const r = readBlend(f.build())
   assert.equal(r.stats.uniqueMeshes, 1)
@@ -519,6 +532,124 @@ test('a file with no mesh object says so through an empty result', () => {
   assert.equal(r.stats.meshObjects, 0)
 })
 
+// ---------- concave faces on every main axis (review P2-1) ----------
+const polyArea = (pts) => {
+  let a = 0
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i]
+    const [x2, y2] = pts[(i + 1) % pts.length]
+    a += x1 * y2 - x2 * y1
+  }
+  return Math.abs(a) / 2
+}
+const CONCAVE = {
+  L: [[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]],
+  U: [[0, 0], [3, 0], [3, 2], [2, 2], [2, 1], [1, 1], [1, 2], [0, 2]],
+  arrow: [[0, 0], [2, 1], [4, 0], [2, 3]],
+  comb: [[0, 0], [5, 0], [5, 2], [4, 2], [4, 1], [3, 1], [3, 2], [2, 2], [2, 1], [1, 1], [1, 2], [0, 2]]
+}
+// maps a 2D polygon onto a plane: [a, b, c] says where u, v and the (offset) height go
+const PLANES = { XY: (u, v, h) => [u, v, h], XZ: (u, v, h) => [u, h, v], YZ: (u, v, h) => [h, u, v], tilted: (u, v, h) => [u + v * 0.1, v * 0.9 + h, u * 0.05 + v * 0.1 + h] }
+for (const [shape, poly] of Object.entries(CONCAVE)) {
+  for (const [plane, mapTo] of Object.entries(PLANES)) {
+    for (const flip of [false, true]) {
+      test(`a concave ${shape} face in the ${plane} plane${flip ? ' (reversed)' : ''} is covered by exactly its area`, () => {
+        const pts = flip ? [...poly].reverse() : poly
+        const f = new File()
+        const mesh = newMesh(f, 'P', pts.map(([u, v]) => mapTo(u, v, 0)), [pts.map((_, i) => i)], { sharp: [0] })
+        objectBlock(f, 'P', { data: mesh })
+        const r = readBlend(f.build())
+        const m = r.meshes.get(r.objects[0].parts[0].key)
+        assert.equal(m.idx.length / 3, poly.length - 2, 'a polygon of n corners is n-2 triangles')
+        // the tilted plane stretches areas: compare with the triangles of the real 3D polygon through its own Newell area
+        const want = plane === 'tilted' ? (() => {
+          const q = pts.map(([u, v]) => mapTo(u, v, 0))
+          let nx = 0, ny = 0, nz = 0
+          for (let i = 0; i < q.length; i++) {
+            const a = q[i], b = q[(i + 1) % q.length]
+            nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1])
+          }
+          return Math.hypot(nx, ny, nz) / 2
+        })() : polyArea(poly)
+        assert.ok(Math.abs(triArea(m) - want) < 1e-5, `${triArea(m)} vs ${want}`)
+      })
+    }
+  }
+}
+
+// ---------- other file layouts: 32-bit pointers, big endian, Blender 4.4 names (review P2-2) ----------
+const layoutFile = (opts) => {
+  const f = new File(opts)
+  const m1 = material(f, 'Red', { color: [1, 0, 0], metal: 0.25, rough: 0.4 })
+  const cube = newMesh(f, 'Cube', CUBE_V, CUBE_F, { sharp: [1, 1, 1, 1, 1, 1], matIndex: [0, 0, 0, 0, 0, 0], mats: [m1] })
+  const L = newMesh(f, 'L', [[0, 0, 0], [2, 0, 0], [2, 1, 0], [1, 1, 0], [1, 2, 0], [0, 2, 0]], [[0, 1, 2, 3, 4, 5]], { sharp: [0] })
+  const parent = objectBlock(f, 'Parent', { type: 0, loc: [1, 2, 3] })
+  objectBlock(f, 'Cube', { data: cube, parent, loc: [0, 0, 1], size: [2, 2, 2], mats: [m1] })
+  objectBlock(f, 'LShape', { data: L })
+  return f
+}
+const layouts = { '32-bit little endian': { ptr: 4 }, '64-bit big endian': { be: true }, '32-bit big endian': { ptr: 4, be: true }, 'Blender 4.4 field names': { v44: true }, '4.4 names, 32-bit big endian': { v44: true, ptr: 4, be: true } }
+for (const [name, opts] of Object.entries(layouts)) {
+  test(`layout: ${name} reads like the 64-bit little endian file`, () => {
+    const ref = readBlend(layoutFile({}).build())
+    const r = readBlend(layoutFile(opts).build())
+    assert.equal(r.pointerSize, opts.ptr || 8)
+    assert.equal(r.bigEndian, !!opts.be)
+    assert.deepEqual(r.objects.map((o) => o.name), ['Parent', 'Cube', 'LShape'])
+    assert.equal(r.objects[1].parent, 0)
+    assert.ok(near(r.objects[1].matrix, ref.objects[1].matrix))
+    assert.ok(near(r.objects[1].parts[0].material.color, [1, 0, 0]))
+    assert.ok(near([r.objects[1].parts[0].material.metalness, r.objects[1].parts[0].material.roughness], [0.25, 0.4]))
+    assert.equal(r.stats.triangles, ref.stats.triangles)
+    assert.ok(Math.abs(triArea(r.meshes.get(r.objects[2].parts[0].key)) - 3) < 1e-6)
+    assert.ok(near([...r.meshes.get(r.objects[1].parts[0].key).pos], [...ref.meshes.get(ref.objects[1].parts[0].key).pos]))
+  })
+}
+test('layout: a first face offset that is not 0 is a corrupt file, not NaN positions', () => {
+  const f = new File()
+  const mesh = newMesh(f, 'T', [[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]])
+  objectBlock(f, 'T', { data: mesh })
+  const bytes = f.build()
+  const off = f.blocks.find((b) => b.bytes.length === 8 && b.bytes.readInt32LE(4) === 3)
+  off.bytes.writeInt32LE(-3, 0)
+  assert.equal(code(() => readBlend(f.build())), 'blend_corrupt')
+  assert.ok(bytes.length > 0)
+})
+
+// ---------- a huge helper surface does not decide the view (item 1250, display) ----------
+const backdropScene = (plane, cubes = 3) => {
+  const f = new File()
+  const cube = newMesh(f, 'Cube', CUBE_V, CUBE_F, { sharp: [1, 1, 1, 1, 1, 1] })
+  for (let i = 0; i < cubes; i++) objectBlock(f, 'Part' + i, { data: cube, loc: [i * 3, 0, 0] })
+  if (plane) {
+    const pl = newMesh(f, 'Plane', [[-100, -100, 0], [100, -100, 0], [100, 100, 0], [-100, 100, 0]], [[0, 1, 2, 3]], { sharp: [0] })
+    objectBlock(f, 'Backdrop', { data: pl })
+  }
+  return readBlend(f.build())
+}
+test('an object far bigger than the rest is marked as a backdrop, the parts are not', () => {
+  const r = backdropScene(true)
+  assert.deepEqual(r.objects.filter((o) => o.backdrop).map((o) => o.name), ['Backdrop'])
+  assert.equal(r.objects.filter((o) => !o.backdrop).length, 3)
+})
+test('no backdrop without a huge object, with fewer than 3 meshes, or when everything is huge', () => {
+  assert.equal(backdropScene(false).objects.some((o) => o.backdrop), false)
+  assert.equal(backdropScene(true, 1).objects.some((o) => o.backdrop), false, 'one cube and a plane: too few to tell which one is the model')
+  const f = new File()
+  const pl = newMesh(f, 'Plane', [[-100, -100, 0], [100, -100, 0], [100, 100, 0], [-100, 100, 0]], [[0, 1, 2, 3]], { sharp: [0] })
+  for (let i = 0; i < 3; i++) objectBlock(f, 'P' + i, { data: pl })
+  assert.equal(readBlend(f.build()).objects.some((o) => o.backdrop), false)
+})
+test('the backdrop size is the world size: a scaled parent makes a small mesh a backdrop', () => {
+  const f = new File()
+  const cube = newMesh(f, 'Cube', CUBE_V, CUBE_F, { sharp: [1, 1, 1, 1, 1, 1] })
+  const big = objectBlock(f, 'Big', { type: 0, size: [100, 100, 100] })
+  for (let i = 0; i < 3; i++) objectBlock(f, 'Part' + i, { data: cube, loc: [i * 3, 0, 0] })
+  objectBlock(f, 'Child', { data: cube, parent: big })
+  const r = readBlend(f.build())
+  assert.deepEqual(r.objects.filter((o) => o.backdrop).map((o) => o.name), ['Child'])
+})
+
 const sample = process.env.BLEND_SAMPLE
 test('local evidence: a real Blender file (BLEND_SAMPLE) is read completely', { skip: !(sample && existsSync(sample)) && 'set BLEND_SAMPLE to a .blend file' }, () => {
   const r = readBlend(new Uint8Array(readFileSync(sample)))
@@ -526,5 +657,6 @@ test('local evidence: a real Blender file (BLEND_SAMPLE) is read completely', { 
   assert.ok(r.stats.meshObjects > 0)
   assert.ok(r.stats.triangles > 0)
   for (const o of r.objects) assert.ok(o.matrix.every(Number.isFinite))
+  if (/Dot\.blend$/.test(sample)) assert.deepEqual(r.objects.filter((o) => o.backdrop).map((o) => o.name), ['Hintergrund · nahtlos'], 'the 200 m backdrop of the evidence file')
   for (const m of r.meshes.values()) assert.ok(m.pos.every(Number.isFinite) && m.nor.every(Number.isFinite))
 })

@@ -1,4 +1,4 @@
-// A small Zstandard decoder (RFC 8878), written for this plugin: Blender 3.0 and newer compress .blend files with zstd, and neither the
+// A small Zstandard decoder (RFC 8878), an own implementation written for this plugin (no foreign code, so not listed in docs/VENDORED.md): Blender 3.0 and newer compress .blend files with zstd, and neither the
 // browser (DecompressionStream knows only gzip and deflate) nor Orca's plugin frame has a zstd decoder. Pure code, no DOM.
 //
 // What it does: every frame of a stream (also several in a row), raw, RLE and compressed blocks, Huffman and FSE coding, repeat offsets.
