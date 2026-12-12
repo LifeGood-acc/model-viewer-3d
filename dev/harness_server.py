@@ -3,7 +3,7 @@
   python3 dev/harness_server.py [port]
   open  http://127.0.0.1:8765/h/index.html?file=/abs/path/model.glb&act=b-wire,b-bg
 
-`file` is read-only and must end in .glb/.ply/.obj/.stl/.3mf/.usdz. `act` is a comma list of element ids to click after loading.
+`file` is read-only and must end in .glb/.ply/.obj/.stl/.3mf/.usdz/.blend. `act` is a comma list of element ids to click after loading.
 `orca.document` is a stand-in that hands the file over as bytes, the way Orca does for contentKind "bytes".
 Binds to 127.0.0.1 only; nothing is fetched from the network.
 """
@@ -101,11 +101,11 @@ class H(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == '/fuzzlist':
             d = os.path.realpath(urllib.parse.parse_qs(u.query).get('d', [''])[0])
-            names = sorted(f for f in os.listdir(d) if f.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode')))
+            names = sorted(f for f in os.listdir(d) if f.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode', '.blend')))
             return self.send(200, __import__('json').dumps([os.path.join(d, f) for f in names]).encode(), 'application/json')
         if u.path == '/file':
             p = os.path.realpath(urllib.parse.parse_qs(u.query).get('p', [''])[0])
-            if not p.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode', '.3dview')) or not os.path.isfile(p):
+            if not p.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode', '.3dview', '.blend')) or not os.path.isfile(p):
                 return self.send(404, b'no', 'text/plain')
             return self.send(200, open(p, 'rb').read(), 'application/octet-stream')
         if u.path.startswith('/h/'):

@@ -195,7 +195,7 @@ test('the manifest has a bytes editor for binary files and a text editor for tex
   const eds = m.contributes.customEditors
   const bytes = eds.filter((e) => e.contentKind === 'bytes').flatMap((e) => e.extensions)
   const text = eds.filter((e) => e.contentKind === 'text').flatMap((e) => e.extensions)
-  for (const e of ['.glb', '.3mf', '.usdz', '.splat', '.spz']) assert.ok(bytes.includes(e) && !text.includes(e), `${e} is binary only`)
+  for (const e of ['.glb', '.3mf', '.usdz', '.splat', '.spz', '.blend']) assert.ok(bytes.includes(e) && !text.includes(e), `${e} is binary only`)
   assert.ok(text.includes('.obj') && !bytes.includes('.obj'), '.obj is text only')
   assert.ok(text.includes('.gltf') && !bytes.includes('.gltf'), '.gltf is text only')
   for (const e of ['.xyz', '.gcode']) assert.ok(text.includes(e) && !bytes.includes(e), `${e} is text only`)
@@ -283,7 +283,7 @@ test('manifest: the text editor also owns the start file; a panel and a "new fil
 test('opening files: first supported file wins, extensions, limits and the state line', () => {
   assert.equal(extOf('a/B.GLB'), 'glb')
   assert.equal(extOf('noext'), '')
-  assert.deepEqual(SUPPORTED_EXT, ['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'usdz', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode'])
+  assert.deepEqual(SUPPORTED_EXT, ['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'usdz', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode', 'blend'])
   const r = pickFile([{ name: 'x.txt' }, { name: 'a.ply' }, { name: 'b.obj' }], SUPPORTED_EXT)
   assert.equal(r.file.name, 'a.ply')
   assert.equal(r.ignored, 2)

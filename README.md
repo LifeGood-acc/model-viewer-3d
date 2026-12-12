@@ -18,6 +18,7 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 | OBJ | `.obj` | Geometry and vertex colors. `.mtl` material files and texture images are not read (a plugin only sees the file it opens). |
 | STL | `.stl` | Binary and ASCII. STL stores no unit, so sizes are shown as "units (usually mm)". Z up. |
 | 3MF | `.3mf` | Several objects, each listed as a part. Slicer projects (Bambu Studio, Orca Slicer, PrusaSlicer) with meshes in separate `3D/Objects/*.model` files are read completely: components are resolved per file, transforms applied, object and part names and filament colors taken from the slicer's configuration; unpacked size is limited to 0.9 GB. The unit is read from the file. Extensions that cannot be drawn (beam lattice, slices, parts in separate `.model` files, slicer metadata) are listed in the details, so a file is never shown as if it were complete. Z up. |
+| Blender | `.blend` | Meshes as parts with the file's parent-child tree and transforms, smooth/flat shading, and per material the Principled BSDF base color, metalness and roughness (one part per material slot). Plain, gzip and zstd files from Blender 2.80 on; unpacked size is limited to about 600 MB. **Read only: the viewer cannot save into a `.blend`**; changes go into an exported copy (GLB, OBJ, STL, PLY, 3MF). Not shown, and listed in the details: modifiers (not applied), textures and node-driven colors, cameras, lights, curves, text, armatures, animation, collection instances. Blender 5.0 files are not supported yet. Z up (turned to Y up). The unit is not stored (meters are assumed). |
 | FBX, PCD, XYZ, G-code | `.fbx`, `.pcd`, `.xyz`, `.gcode` | See *More formats (0.10.0)* below. |
 | USDZ | `.usdz` | Shows a notice only. USDZ is meant for Apple AR Quick Look (select it in Finder and press Space). |
 
@@ -245,7 +246,7 @@ Shortcuts are ignored while you type in the part filter. The section plane and t
 Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-acc/model-viewer-3d](https://github.com/LifeGood-acc/model-viewer-3d). Orca's community plugin directory lists public repositories with the topic `orca-plugin` (community plugins are not reviewed by the Orca team). To try a checkout directly: `orca plugin dev load <folder>`.
 
 In Orca open **Settings → Plugins**, find **3D Model Viewer**, check what it can access (nothing), install and enable it.
-Then click a `.glb`, `.gltf`, `.ply`, `.obj`, `.stl`, `.3mf`, `.splat`, `.spz`, `.fbx`, `.pcd`, `.xyz` or `.gcode` file in the file tree. Text formats (`.obj`, ASCII `.ply` and `.stl`) and
+Then click a `.glb`, `.gltf`, `.ply`, `.obj`, `.stl`, `.3mf`, `.splat`, `.spz`, `.fbx`, `.pcd`, `.xyz`, `.gcode` or `.blend` file in the file tree. Text formats (`.obj`, ASCII `.ply` and `.stl`) and
 binary ones both open in the viewer; the view toggle on the tab (**3D Viewer**, **3D Viewer (text)** for text formats, **Source**) switches to the raw text. For STEP CAD files see the
 companion plugin **STEP Viewer 3D**.
 

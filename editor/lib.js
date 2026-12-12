@@ -246,6 +246,22 @@ export const STRINGS = {
     gltf_short_buffer: 'The file {name} is shorter than the .gltf says: it is incomplete.',
     fmt_fbx: 'FBX: scenes from Blender, Maya and game engines (meshes, materials, embedded textures, animation); the unit and up axis are read from the file.',
     fmt_pcd: 'PCD, XYZ: point clouds (Point Cloud Library and plain text), with colors when the file has them.',
+    fmt_blend: 'Blender (.blend): meshes, parts, colors and metal/roughness of the material are shown; it is read only, so changes go into an exported copy (GLB, OBJ, STL), never back into the .blend.',
+    blend_not_blend: 'This is not a Blender file (it does not start with "BLENDER" and is not compressed with zstd or gzip).',
+    blend_old: 'This Blender file is from version {version}; versions before 2.80 are not supported. Open it in Blender 2.80 or newer and save it again.',
+    blend_new_format: 'This Blender file uses the file format of Blender 5.0 or newer ({header}), which this viewer cannot read yet. Save it from Blender 4.x ("Save As"), or export a GLB from Blender.',
+    blend_truncated: 'The Blender file is cut off (it ends before it should); it may not have been copied or downloaded completely.',
+    blend_corrupt: 'The Blender file is damaged or uses a layout this viewer does not know ({stage}).',
+    blend_too_large: 'The Blender file is too large to open safely here (more than about 600 MB unpacked, or too many parts or triangles).',
+    blend_zstd_bad: 'The compressed data of the Blender file is damaged (zstd).',
+    blend_dictionary: 'The Blender file uses a zstd dictionary, which is not supported.',
+    blend_no_mesh: 'The Blender file has no mesh objects to show (only cameras, lights, or objects that are not meshes).',
+    blend_readonly: 'Blender file: shown read only. This viewer cannot save changes back into a .blend; use the export to get a copy (GLB, OBJ or STL).',
+    blend_modifiers: '{n} object(s) have modifiers (bevel, subdivision, mirror...). They are not applied, so these objects show the mesh before the modifiers.',
+    blend_ignored: 'Not shown: {cameras} camera(s), {lights} light(s), {other} other object(s) (curves, text, armatures...), animation and textures.',
+    blend_textured: '{n} material(s) take their color from an image or a node; the plain base color is used instead.',
+    blend_instances: '{n} object(s) are collection instances; their contents are not shown.',
+    blend_no_material: '{n} part(s) have no material and are shown in gray.',
     fmt_gcode: 'G-code: the toolpath of a print, colored by height, arcs included; travel moves are a hidden part; the Layers tab has a slider up to a layer.',
     fmt_gltf: 'GLTF: the text form of glTF; its separate files (.bin, pictures) are read when dropped together with it, or from a dropped folder.',
     explode: 'Explode',
@@ -523,6 +539,22 @@ export const STRINGS = {
     gltf_short_buffer: 'Die Datei {name} ist kürzer, als die .gltf angibt: sie ist unvollständig.',
     fmt_fbx: 'FBX: Szenen aus Blender, Maya und Spiele-Engines (Netze, Materialien, eingebettete Texturen, Animation); Einheit und Oben-Achse werden aus der Datei gelesen.',
     fmt_pcd: 'PCD, XYZ: Punktwolken (Point Cloud Library und einfacher Text), mit Farben, wenn die Datei sie hat.',
+    fmt_blend: 'Blender (.blend): Netze, Teile, Farben sowie Metall und Rauheit des Materials werden gezeigt; die Datei wird nur gelesen, Änderungen gehen in eine exportierte Kopie (GLB, OBJ, STL), nie zurück in die .blend.',
+    blend_not_blend: 'Das ist keine Blender-Datei (sie beginnt nicht mit „BLENDER“ und ist weder mit zstd noch mit gzip gepackt).',
+    blend_old: 'Diese Blender-Datei stammt aus Version {version}; Versionen vor 2.80 werden nicht unterstützt. In Blender 2.80 oder neuer öffnen und neu speichern.',
+    blend_new_format: 'Diese Blender-Datei nutzt das Dateiformat von Blender 5.0 oder neuer ({header}), das dieser Viewer noch nicht lesen kann. In Blender 4.x speichern („Speichern unter“) oder aus Blender ein GLB exportieren.',
+    blend_truncated: 'Die Blender-Datei ist abgeschnitten (sie endet zu früh); vielleicht wurde sie nicht vollständig kopiert oder geladen.',
+    blend_corrupt: 'Die Blender-Datei ist beschädigt oder hat einen Aufbau, den dieser Viewer nicht kennt ({stage}).',
+    blend_too_large: 'Die Blender-Datei ist zu groß, um sie hier sicher zu öffnen (entpackt mehr als etwa 600 MB oder zu viele Teile oder Dreiecke).',
+    blend_zstd_bad: 'Die gepackten Daten der Blender-Datei sind beschädigt (zstd).',
+    blend_dictionary: 'Die Blender-Datei nutzt ein zstd-Wörterbuch, das nicht unterstützt wird.',
+    blend_no_mesh: 'Die Blender-Datei enthält keine Netz-Objekte zum Anzeigen (nur Kameras, Lichter oder Objekte, die kein Netz sind).',
+    blend_readonly: 'Blender-Datei: nur zur Ansicht. Dieser Viewer kann Änderungen nicht in eine .blend zurückschreiben; über den Export bekommst du eine Kopie (GLB, OBJ oder STL).',
+    blend_modifiers: '{n} Objekt(e) haben Modifikatoren (Abschrägen, Unterteilung, Spiegeln ...). Sie werden nicht angewendet, die Objekte zeigen das Netz vor den Modifikatoren.',
+    blend_ignored: 'Nicht gezeigt: {cameras} Kamera(s), {lights} Licht(er), {other} andere(s) Objekt(e) (Kurven, Text, Armaturen ...), Animation und Texturen.',
+    blend_textured: '{n} Material(ien) beziehen ihre Farbe aus einem Bild oder Node; stattdessen gilt die einfache Grundfarbe.',
+    blend_instances: '{n} Objekt(e) sind Sammlungs-Instanzen; ihr Inhalt wird nicht gezeigt.',
+    blend_no_material: '{n} Teil(e) haben kein Material und erscheinen grau.',
     fmt_gcode: 'G-Code: der Werkzeugweg eines Drucks, nach Höhe gefärbt, mit Bögen; Leerfahrten sind ein verborgenes Teil; der Reiter „Schichten“ zeigt den Druck bis zu einer Schicht.',
     fmt_gltf: 'GLTF: die Textform von glTF; ihre getrennten Dateien (.bin, Bilder) werden gelesen, wenn sie zusammen mit ihr abgelegt werden, oder aus einem abgelegten Ordner.',
     explode: 'Auseinanderziehen',
@@ -812,7 +844,7 @@ export function fileAxisToView(axis, up) {
 export const sniffTextFormat = sniffText
 
 // ---------- opening files by drop or picker ----------
-export const SUPPORTED_EXT = ['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'usdz', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode']
+export const SUPPORTED_EXT = ['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'usdz', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode', 'blend']
 /** Above this a dropped file asks first (it may need several GB while decoding); above HARD_MAX it is refused. */
 export const GATE_BYTES = 150e6
 export const HARD_MAX_BYTES = 1.5e9

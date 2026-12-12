@@ -39,6 +39,7 @@ import { exportGlb } from './export-scene.js'
 import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
 import { analyzeMesh } from './shared/mesh-tools.js'
 import { readPackage } from './threemf.js'
+import { readBlend, BlendError } from './blend.js'
 import { dropBadTriangles, fbxSettings, fbxUnitName, parseXyz, plyAsciiShortfall, zipNames } from './formats.js'
 import { parseGcode } from './gcode.js'
 import { findNeighbor, gltfExternalUris, gltfNeeds, gltfToGlb, glbBudget, readGlbJson, stripBasisu } from './gltf-pack.js'
@@ -690,6 +691,67 @@ function build3mfGroup(buf) {
   return group
 }
 
+// Turns a read .blend into three.js objects: one Group per Blender object (its matrix relative to the parent), one mesh per material slot.
+// Read only: nothing is written back into the file; the export makes a copy.
+function buildBlendGroup(buf) {
+  let res
+  try {
+    res = readBlend(new Uint8Array(buf))
+  } catch (e) {
+    if (!(e instanceof BlendError)) throw e
+    const d = e.detail || {}
+    throw plain(t(e.code, { version: d.version ?? '', header: d.header ?? '', stage: d.stage ?? d.what ?? '' }))
+  }
+  if (!res.objects.some((o) => o.parts.length)) throw plain(t('blend_no_mesh'))
+  const n = res.notes
+  fileNotes.push(t('blend_readonly'))
+  if (n.modifiers) fileNotes.push(t('blend_modifiers', { n: n.modifiers }))
+  if (n.cameras + n.lights + n.other + n.animated) fileNotes.push(t('blend_ignored', { cameras: n.cameras, lights: n.lights, other: n.other }))
+  if (n.texturedMaterials) fileNotes.push(t('blend_textured', { n: n.texturedMaterials }))
+  if (n.instances) fileNotes.push(t('blend_instances', { n: n.instances }))
+  if (n.noMaterial) fileNotes.push(t('blend_no_material', { n: n.noMaterial }))
+  const geos = new Map()
+  const mats = new Map()
+  const material = (m) => {
+    const k = m ? m.name + '|' + m.color.join(',') + '|' + m.metalness + '|' + m.roughness + '|' + m.alpha : ''
+    if (!mats.has(k)) {
+      let mat
+      if (m) {
+        mat = new THREE.MeshStandardMaterial({ roughness: m.roughness, metalness: m.metalness, transparent: m.alpha < 1, opacity: m.alpha })
+        mat.color.setRGB(m.color[0], m.color[1], m.color[2], THREE.LinearSRGBColorSpace) // Blender stores the colors linear
+        mat.name = m.name
+      } else mat = standardMaterial(false)
+      mats.set(k, mat)
+    }
+    return mats.get(k)
+  }
+  const nodes = res.objects.map((o) => {
+    const g = new THREE.Group()
+    g.name = o.name
+    g.matrixAutoUpdate = false
+    g.matrix.fromArray(o.matrix)
+    g.matrixWorldNeedsUpdate = true
+    o.parts.forEach((p) => {
+      let geo = geos.get(p.key)
+      if (!geo) {
+        const m = res.meshes.get(p.key)
+        geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.BufferAttribute(m.pos, 3))
+        geo.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3))
+        geo.setIndex(new THREE.BufferAttribute(m.idx, 1))
+        geos.set(p.key, geo)
+      }
+      const mesh = new THREE.Mesh(geo, material(p.material))
+      mesh.name = o.parts.length > 1 && p.material ? `${o.name} · ${p.material.name}` : o.name
+      g.add(mesh)
+    })
+    return g
+  })
+  const root = new THREE.Group()
+  res.objects.forEach((o, i) => (o.parent >= 0 ? nodes[o.parent] : root).add(nodes[i]))
+  return root
+}
+
 // An error whose text is the whole message for the person (not a "cannot be read" with a reason after it).
 const plain = (message) => Object.assign(new Error(message), { plain: true })
 
@@ -777,6 +839,11 @@ async function decodeBuffer(type, buf, text, nb, seq) {
     fileNotes = info.notes
     if (info.external) return build3mfGroup(buf) // meshes in separate model files (Bambu Studio, Orca Slicer, ...)
     return new ThreeMFLoader().parse(buf)
+  }
+  if (type === 'blend') {
+    fileNotes = []
+    unit = unitFor(type)
+    return buildBlendGroup(buf)
   }
   throw new Error(t('unsupported', { type }))
 }
@@ -2455,7 +2522,7 @@ function showStart(note, isErr) {
   $('drop').classList.remove('over')
   $('drop-title').textContent = t('drop_title')
   $('drop-formats').textContent = t('drop_formats', { list: FORMAT_LIST })
-  $('drop-explain').replaceChildren(...['glb', 'gltf', 'ply', 'stl', 'obj', '3mf', 'splat', 'fbx', 'pcd', 'gcode'].map((k) => Object.assign(document.createElement('li'), { textContent: t('fmt_' + k) })))
+  $('drop-explain').replaceChildren(...['glb', 'gltf', 'ply', 'stl', 'obj', '3mf', 'splat', 'fbx', 'pcd', 'gcode', 'blend'].map((k) => Object.assign(document.createElement('li'), { textContent: t('fmt_' + k) })))
   $('drop-gate').hidden = !pendingFile
   const n = $('drop-note')
   n.hidden = !note

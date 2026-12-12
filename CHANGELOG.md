@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.39.0
+
+Release notes: `RELEASE-NOTES-0.39.0.md`.
+
+- **Blender files open:** `.blend` files (Blender 2.80 and newer; measured with a real Blender 4.3 file, the older mesh layouts and the 4.4 field names are covered by tests with synthetic files only) are shown like the other formats: the objects of the file as a part tree (Blender parents and children, transforms including the parent inverse), meshes triangulated with smooth or flat shading as saved, and the color, metalness and roughness of each material's Principled BSDF (one part per material slot). Part list, views, measuring, section plane, comparison and export (GLB, OBJ, STL, PLY, 3MF) work as for any other model. Blender's Z up is turned to the viewer's Y up.
+- **Read only:** nothing is written back into a `.blend`. Changes made in the viewer (hide, color, move, scale) go into an exported copy. The file dialog texts and the README say so.
+- **What is not shown, and said so:** modifiers are not applied (bevel, subdivision, mirror and so on: the mesh before the modifiers is shown), textures and node-driven colors (the plain base color is used), cameras, lights, curves, text, armatures, animation (the saved frame is shown) and collection instances.
+- **Compression:** plain, gzip and zstd files (Blender 3.0 and newer saves zstd) are read. zstd is decoded by an own small decoder (`editor/zstd.js`, RFC 8878, no dictionaries, checksums are not verified), because browsers have no zstd. Unpacked size is limited to about 600 MB.
+- **Errors in plain words (English and German):** not a Blender file, version before 2.80, the Blender 5.0 file format (not supported yet), a file that is cut off or damaged, too large, no mesh in the file.
+- **Not supported yet:** the file format of Blender 5.0 and newer (`BLENDER17-01v…`), which could not be checked offline.
+- Manifest: `.blend` added to the binary editor; the permissions stay `sandboxed-ui`, no capabilities, no network, no `eval`.
+
 ## 0.38.3
 
 Release notes: `RELEASE-NOTES-0.38.3.md`.

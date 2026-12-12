@@ -37,7 +37,7 @@ const dir = mkdtempSync(join(tmpdir(), 'mv3d-fuzz-'))
 let k = 0
 for (const f of readdirSync(samples)) {
   const ext = f.split('.').pop()
-  if (!['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode'].includes(ext)) continue
+  if (!['glb', 'gltf', 'ply', 'obj', 'stl', '3mf', 'splat', 'spz', 'fbx', 'pcd', 'xyz', 'gcode', 'blend'].includes(ext)) continue
   const src = readFileSync(join(samples, f))
   for (let i = 0; i < N; i++) writeFileSync(join(dir, `${String(k++).padStart(4, '0')}-${f.replace(/\./g, '_')}-${i}.${ext}`), mutate(src, i % 8))
 }
