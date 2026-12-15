@@ -154,3 +154,10 @@ test('dropBadTriangles tells which triangles went (the page keeps the material g
   const r = dropBadTriangles({ position: { array: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, NaN, 0, 0, 1, 1, 1, 2, 2, 2]), itemSize: 3 } })
   assert.deepEqual([...r.bad], [0, 1])
 })
+
+test('text without a file name recognizes XYZ with CR-only line endings', () => {
+  const xyz = '# point cloud sample\rx y z\r3\r1 2 3\r4 5 6\r7 8 9\r'
+  assert.equal(sniffText(xyz), 'xyz')
+  assert.deepEqual([...parseXyz(xyz).positions], [1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.equal(sniffText('# cube\rv 0 0 0\rf 1 2 3\r'), 'obj')
+})
