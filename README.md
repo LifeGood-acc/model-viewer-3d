@@ -1,11 +1,25 @@
 # 3D Model Viewer for Orca
 
+English · [Deutsch](README.de.md)
+
 <img src="assets/icon.png" width="96" height="96" alt="3D Model Viewer logo, a white cube outline on a blue tile">
 
 Open a 3D model in Orca's editor tab and look at it: orbit, zoom, pan, surface or mesh, textures, and per-part colors and
 visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
 ![3D Model Viewer: a table with a vase and a ball in the view, the part tree on the left with the ball selected, and its part information, dimensions and volume on the right](docs/images/cover.png)
+
+## Quick start
+
+1. In Orca, open **Settings → Plugins** and install and enable **3D Model Viewer**.
+2. Open an existing model in the editor, or open the **3D Viewer** sidebar panel and drop a model into it.
+3. Orbit, zoom, inspect parts and measurements, or export a copy. The input file is not modified.
+
+**Opening `.step` or `.stp` files?** Use the separate [STEP Viewer 3D](https://github.com/LifeGood-acc/step-viewer-3d). For making parametric parts, use [3D Modeler](https://github.com/LifeGood-acc/3d-modeler) or [3D Modeler Precise](https://github.com/LifeGood-acc/3d-modeler-precise).
+
+[Formats](#formats) · [Features](#what-you-can-do) · [Export](#export) · [Installation](#install) · [Limits](#limits)
+
+![Open a model, inspect its parts and measurements, and export a copy.](docs/images/workflow.svg)
 
 ## Formats
 
@@ -17,7 +31,7 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
 | Gaussian splats | `.splat`, `.spz` | Splat scenes, shown as splats (see *Gaussian splats* below). `.ksplat` is not supported (no test file to check it against). |
 | OBJ | `.obj` | Geometry and vertex colors. `.mtl` material files and texture images are not read (a plugin only sees the file it opens). |
 | STL | `.stl` | Binary and ASCII. STL stores no unit, so sizes are shown as "units (usually mm)". Z up. |
-| 3MF | `.3mf` | Several objects, each listed as a part. Slicer projects (Bambu Studio, Orca Slicer, PrusaSlicer) with meshes in separate `3D/Objects/*.model` files are read completely: components are resolved per file, transforms applied, object and part names and filament colors taken from the slicer's configuration; unpacked size is limited to 0.9 GB. The unit is read from the file. Extensions that cannot be drawn (beam lattice, slices, parts in separate `.model` files, slicer metadata) are listed in the details, so a file is never shown as if it were complete. Z up. |
+| 3MF | `.3mf` | Several objects, each listed as a part. Slicer projects (Bambu Studio, Orca Slicer, PrusaSlicer) with supported meshes in separate `3D/Objects/*.model` files are read: components are resolved per file, transforms applied, object and part names and filament colors taken from the slicer's configuration; unpacked size is limited to 0.9 GB. The unit is read from the file. Extensions that cannot be drawn (such as beam lattice and slices, or unsupported slicer metadata) are listed in the details, so a file is never shown as if it were complete. Z up. |
 | Blender | `.blend` | Meshes as parts with the file's parent-child tree and transforms, smooth/flat shading, and per material the Principled BSDF base color, metalness and roughness (one part per material slot). Plain, gzip and zstd files from Blender 2.80 on; unpacked size is limited to about 600 MB. **Read only: the viewer cannot save into a `.blend`**; changes go into an exported copy (GLB, OBJ, STL, PLY, 3MF). Objects whose parent is a camera, light or other object that is not shown become roots without the parent's transform. A huge helper surface (more than 20 times the median object size, e.g. a 200 m backdrop plane) is hidden at the start and kept out of the framing, with a note; switch it on in the part tree. Not shown, and listed in the details: modifiers (not applied), textures and node-driven colors, cameras, lights, curves, text, armatures, animation, collection instances. Blender 5.0 files are not supported yet. Z up (turned to Y up). The unit is not stored (meters are assumed). |
 | FBX, PCD, XYZ, G-code | `.fbx`, `.pcd`, `.xyz`, `.gcode` | See *More formats (0.10.0)* below. |
 | USDZ | `.usdz` | Shows a notice only. USDZ is meant for Apple AR Quick Look (select it in Finder and press Space). |
@@ -34,7 +48,7 @@ visibility. It runs entirely inside Orca, **offline, with no permissions**.
   part its own color; click a part in the view or in the list to select it (a dashed blue box frames it); **Ctrl or Cmd click** adds or removes a part, **Shift click** in the list selects a range, **Esc** clears; without a key (trackpad, touch) the **Select several** button (a symbol beside the part list) makes every click add a part (the hint on selecting parts, behind the "?" of the *Part tree* card, says all this in a line); double-click a
   row to show only that part; **All / None / Invert** change all at once. The **part card** (and a chip in the view) gives size, triangles and share of the model; *More about the part* adds surface, volume, the mesh check, material, position and instance; two parts also give the distance between them.
 - **View menu**: isometric, front, back, left, right, top, bottom, hero (select or keys `1` to `8`) and *Show all* (`R`). Every view fits the whole model, from wherever the camera is; there is no separate *View* button.
-- **Section** (toolbar button; its card opens while a plane is on, below 1200 px it is a tab): cut the model with a plane along the file's own X, Y or Z, move it with a slider, flip the side. For G-code it is called **Layers**: *Up to layer n / N* and *Show travel moves*.
+- **Section** (toolbar button; its card opens while a plane is on, below 1200 px it is a tab): cut the model with a plane along the file's own X, Y or Z, move it with a slider, flip the side. For G-code, use **Layers** instead: *Up to layer n / N* moves a height cut and *Show travel moves* controls non-extrusion moves.
 - **Measure** (`M`): distance, angle, circle diameter or edge length (a bar in the view with the ways to measure, and **Parts** from two parts): see *Looking closer*. Edge length measures a model edge, where the surface bends, a straight edge end to end; only when none is found (a mesh over a million triangles, a smooth part with no 20-degree edge near the click) a triangle edge stands in and the text says so.
 - **Appearance** (menu): shading and opacity: original colors, solid gray, normals, X-ray, matcap, flat or vertex colors; opacity slider for a see-through look.
 - **Export…** opens a dialog for an image, a film or a 3D file (see below). *Save image…* and *Film…* in the Studio menu open the same dialog.
@@ -174,7 +188,7 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 
 - **Shading**: original, solid gray, normals, **X-ray** (see-through), **matcap**, **flat** (facets) and **vertex colors**. Opacity, section and backfaces work with all of them.
 - **Measure** has four ways (the *Measure* button or `M`): distance between two points, **angle** at the second of three points, **circle diameter** from three points on the rim of a round hole or disc, and **edge length** (click near an edge). Results are in the file's own axes and unit.
-- **Measure+** (0.24.0 / STEP 0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved pictures, and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.
+- **Measure+** (0.24.0 / STEP 0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved pictures (except with a transparent background), and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.
 - **Show the selected part**: `F` zooms to the selected part (or shows everything), a double-click on a part selects it and zooms to it; the *View* menu has *Show all* (`R`) and *Show the selected part* (`F`); `I` shows only the selected part, `Shift+I` shows all again.
 - **Explode** pulls the parts of a scene apart (a view only: an exported copy always has the parts in place); **Selected part** makes one part see-through.
 - **Parts list**: nested scene groups are indented, and the filter (from 4 parts) searches the name, the **material name** and the **color** (`#rrggbb`).
@@ -188,7 +202,7 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 
 - **FBX** (`.fbx`, ASCII and binary 7.x) through three.js' loader, loaded only for FBX files: meshes, materials, embedded textures, animation. The loader ignores the unit and the up axis; the viewer reads them from the file's global settings (unit `cm` when the file does not say) and sets *Up is* accordingly. Pictures that the file only names (separate files) cannot be fetched by a plugin and are left out; embedded pictures are the loader's job and were **not tested** (no sample has one). Tested with generated ASCII and binary files only, not with files from Autodesk, Blender or Maya. An X-up file (rare) is shown Y-up; choose *Up is* by hand.
 - **PCD** (`.pcd`, ASCII and binary; three.js' loader also has `binary_compressed`, not tested here) and **XYZ** (`.xyz`, text: `x y z` or `x y z r g b`, 0–255 or 0–1, comments and a header line are skipped): point clouds with colors.
-- **G-code** (`.gcode`): the toolpath as lines, colored by height (blue at the bed, red at the top), with **arcs** (`G2`/`G3` with `I`/`J` or `R`, helical `Z`), absolute and relative moves (`G90`/`G91`, `M82`/`M83`), `G92`, `G20`/`G21`, `G28`. Extrusion moves are one part, travel moves a second part that starts hidden (switch it on in the parts list). **For a layer slider use *Section*, cut along Z** (a continuous cut, not layer by layer). A file with no extrusion at all (CNC, laser, plotter) shows its moves as the visible part. Not read: tool changes, firmware retraction, temperatures, arcs in the XZ/YZ planes (drawn straight, counted in a note). Up to 4 million segments are drawn (a note says when the end of a print is cut off); a synthetic 60 MB file of small arcs, which reaches the limit after about 13 MB, loaded in 1.0 s with 430 MB of JavaScript heap, the whole browser at most 1.5 GB (headless Chrome, M1 Max, `dev/make_big.mjs`; the reader works in slices of 150 ms so the page stays usable). The filament length is the net of what the E axis pushes (a retraction and its undoing cancel). The bounds are those of the extrusion moves. There is no export of a toolpath. Bambu `.gcode.3mf` and binary `.bgcode` are not read.
+- **G-code** (`.gcode`): the toolpath as lines, colored by height (blue at the bed, red at the top), with **arcs** (`G2`/`G3` with `I`/`J` or `R`, helical `Z`), absolute and relative moves (`G90`/`G91`, `M82`/`M83`), `G92`, `G20`/`G21`, `G28`. Extrusion moves are one part, travel moves a second part that starts hidden (switch it on in the parts list). **Use the *Layers* tab for the slider and travel toggle.** The slider positions a Z-height cut as a fraction of the detected layer count, rather than selecting exact stored layers; variable layer heights may not align precisely. A file with no extrusion at all (CNC, laser, plotter) shows its moves as the visible part. Not read: tool changes, firmware retraction, temperatures, arcs in the XZ/YZ planes (drawn straight, counted in a note). Up to 4 million segments are drawn (a note says when the end of a print is cut off); a synthetic 60 MB file of small arcs, which reaches the limit after about 13 MB, loaded in 1.0 s with 430 MB of JavaScript heap, the whole browser at most 1.5 GB (headless Chrome, M1 Max, `dev/make_big.mjs`; the reader works in slices of 150 ms so the page stays usable). The filament length is the net of what the E axis pushes (a retraction and its undoing cancel). The bounds are those of the extrusion moves. There is no export of a toolpath. Bambu `.gcode.3mf` and binary `.bgcode` are not read.
 - **USD/USDZ is still not shown.** three.js' USD loader reads text USD only; for binary USD (`.usdc`, which nearly every USDZ contains) it returns an empty scene, so showing it would show nothing. The notice now says when the file holds `.usdc`.
 
 ## glTF in more forms (0.9.0)
@@ -227,9 +241,8 @@ The *Studio* menu (key `L` switches it on and off) turns the view into a small p
 
 | Key | Action |
 | --- | --- |
-| `R` | reset the view |
+| `R` | show all (reset the view) |
 | `1` to `8` | views: isometric, front, back, left, right, top, bottom, hero (each shows the whole model) |
-| `R` | show all |
 | `W` / `T` / `G` / `B` | surface or mesh / textures / grid / background |
 | `M`, `Esc` | measure, leave measuring |
 | `L` | studio look on or off |
@@ -248,7 +261,7 @@ Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-
 In Orca open **Settings → Plugins**, find **3D Model Viewer**, check what it can access (nothing), install and enable it.
 Then click a `.glb`, `.gltf`, `.ply`, `.obj`, `.stl`, `.3mf`, `.splat`, `.spz`, `.fbx`, `.pcd`, `.xyz`, `.gcode` or `.blend` file in the file tree. Text formats (`.obj`, ASCII `.ply` and `.stl`) and
 binary ones both open in the viewer; the view toggle on the tab (**3D Viewer**, **3D Viewer (text)** for text formats, **Source**) switches to the raw text. For STEP CAD files see the
-companion plugin **STEP Viewer 3D**.
+companion plugin [**STEP Viewer 3D**](https://github.com/LifeGood-acc/step-viewer-3d).
 
 ## Privacy and safety
 
@@ -275,12 +288,27 @@ companion plugin **STEP Viewer 3D**.
 
 ## Development
 
+The plugin runs without a build step. To run its Node tests, use Node.js 20 or newer and Python 3 for generated test fixtures:
+
+```sh
+npm ci
+npm test
+```
+
+The browser-based development tests use the Playwright Chromium headless shell, not the installed Google Chrome application. Install it before running the browser tests:
+
+```sh
+npx playwright install chromium-headless-shell
+```
+
+Orca-specific commands require the Orca desktop CLI.
+
 ```sh
 orca plugin validate . --json && orca plugin check . --json && orca plugin test . --json
 python3 dev/make_samples.py                  # generate samples/ (synthetic models, standard library; not committed, ignored by git)
-node dev/e2e-export.mjs                      # export every format in Chrome and open the copies again (needs Google Chrome)
+node dev/e2e-export.mjs                      # export every format in Chrome and open the copies again (needs Playwright Chromium headless shell)
 node dev/e2e-compare2.mjs                    # stage 2: the section on both, B's look, the overlay (needs Playwright Chromium; same rules)
-node dev/e2e-compare.mjs                     # the A/B comparison: side by side, linked cameras, units, release of B (needs Playwright Chromium; never uses Google Chrome; stops with status 1 without it)
+node dev/e2e-compare.mjs                     # the A/B comparison: side by side, linked cameras, units, release of B (needs Playwright Chromium headless shell; stops with status 1 without it)
 node dev/make_big.mjs /tmp/big 140 3.2          # large synthetic files for measuring (never committed)
 node dev/measure-compress.mjs /tmp/big/big.glb 45   # time, memory and size of "GLB, compressed" (or --tool=decimate|check|merge)
 npm ci && npm run build                      # rebuild editor/vendor from the locked npm packages (package-lock.json); the result must equal the committed files
