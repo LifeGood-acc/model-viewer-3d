@@ -113,7 +113,7 @@ export function sniffText(text) {
   if (/^;\s*FBX\b/.test(head)) return 'fbx'
   if (/^#\s*\.PCD\b/i.test(head) || /^VERSION\s+\.?\d/.test(head)) return 'pcd'
   // the first lines that are not blank and not a '#' or '//' comment (OBJ and XYZ files both may start with such comments)
-  const lines = head.split(/\r?\n/).filter((l) => l.trim() !== '' && !/^\s*(#|\/\/)/.test(l)).slice(0, 8).map((l) => l.trim())
+  const lines = head.split(/\r\n|\n|\r/).filter((l) => l.trim() !== '' && !/^\s*(#|\/\/)/.test(l)).slice(0, 8).map((l) => l.trim())
   const first = lines[0] || ''
   if (/^(;|%|\(|N\d+\s*[GM]\d|[GM]\d)/.test(first)) return 'gcode' // comments with ';', or a G or M word; OBJ has neither
   // point text: three numbers or more on a line (scientific notation too), after at most a header or a count line, and no OBJ keyword before it
