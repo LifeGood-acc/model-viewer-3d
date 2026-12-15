@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node dev/build.mjs",
     "verify-build": "node dev/build.mjs --check",
-    "test": "node --test test/",
+    "test": "node dev/test.mjs",
     "privacy": "sh dev/privacy-check.sh"
   },
   "dependencies": {
