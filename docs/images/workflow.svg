@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="174" viewBox="0 0 1000 174" role="img" aria-labelledby="title">
+<title id="title">Open a model, inspect its parts and measurements, and export a copy.</title>
+<rect width="1000" height="174" rx="16" fill="#101b2c"/>
+<rect x="14.00" y="14" width="312.00" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(144.00 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5h20l12 12v37H18z M38 5v13h12"/><path d="M25 29h18M25 37h18M25 45h12"/></g>
+<text x="170.00" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Open model</text>
+<text x="170.00" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">GLB, OBJ, STL…</text>
+<path d="M329.00 87h12m-5-5 5 5-5 5" fill="none" stroke="#7dd3e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="344.00" y="14" width="312.00" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(474.00 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 32s10-15 24-15 24 15 24 15-10 15-24 15S8 32 8 32Z"/><circle cx="32" cy="32" r="7"/></g>
+<text x="500.00" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Inspect</text>
+<text x="500.00" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">Parts · measures</text>
+<path d="M659.00 87h12m-5-5 5 5-5 5" fill="none" stroke="#7dd3e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="674.00" y="14" width="312.00" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(804.00 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 33v18h30V33M32 40V8m-11 11 11-11 11 11"/></g>
+<text x="830.00" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Export a copy</text>
+<text x="830.00" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">Original stays intact</text>
+</svg>
