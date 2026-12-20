@@ -3,7 +3,7 @@
 // Orca never gives an editor a file path, so the file arrives as bytes through orca.document.
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { validatePlyFaces } from './ply-faces.js'
+import { validateLoadedPlyFaces, validatePlyFaces } from './ply-faces.js'
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { initShell, installErrorGuard } from './shared/shell.js'
@@ -304,6 +304,11 @@ function setMsg(text, isErr = false) {
   $('msg-text').textContent = text
   $('msg').className = 'msg' + (isErr ? ' err' : '')
 }
+function showLoadNotice(el, text, kind) {
+  el.textContent = text
+  el.hidden = !text
+  el.dataset.kind = text ? kind : ''
+}
 function hideMsg() {
   $('msg').className = 'msg hide'
   setStateAttr('ok')
@@ -405,20 +410,23 @@ let isSplat = false // the file on screen is a Gaussian splat file (the compress
 // A decoded splat file travels with its decoded object as obj.userData.splat: { bytes, type } for a PLY (the splat renderer reads it itself)
 // or { mesh } for .splat/.spz (already read). finishLoad takes it; whoever drops the object disposes it (disposeObject).
 function decodePly(buf, meta) {
-  let hasFaces
-  try {
-    hasFaces = validatePlyFaces(buf)
-  } catch (e) {
-    if (e.message === 'ply_bad_face') throw plain(t('ply_bad_face'))
-    throw e
-  }
   const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096)))
   const loader = new PLYLoader()
   const shortfall = plyAsciiShortfall(buf)
   if (shortfall) meta.notes.push(t('ply_short', { declared: fmt(shortfall.declared), actual: fmt(shortfall.actual) })) // the file is cut off or its count lies: what is shown may be wrong
   const splat = hasSphericalHarmonicColor(head) // colors from f_dc_*
   if (splat) loader.setCustomPropertyNameMapping({ sh: ['f_dc_0', 'f_dc_1', 'f_dc_2'] })
-  const geo = loader.parse(buf)
+  let geo
+  let faces
+  try {
+    faces = validatePlyFaces(buf)
+    geo = loader.parse(buf)
+    validateLoadedPlyFaces(geo, faces)
+  } catch (e) {
+    geo?.dispose()
+    if (e.message === 'ply_bad_face' || e.message === 'ply_ambiguous') throw plain(t(e.message))
+    throw e
+  }
   // since r185 the loader keeps double fields as Float64Array, which WebGL cannot draw: all attributes become Float32
   for (const [name, a] of Object.entries(geo.attributes)) {
     if (a.array instanceof Float64Array) geo.setAttribute(name, new THREE.BufferAttribute(Float32Array.from(a.array), a.itemSize, a.normalized))
@@ -442,7 +450,7 @@ function decodePly(buf, meta) {
   const g = new THREE.Group()
   g.userData.isSplat = splat
   if (isGaussianSplatHeader(head)) g.userData.splat = { bytes: buf, type: 'ply' } // a real splat file: the splat renderer gets the bytes
-  if (hasFaces || geo.index) {
+  if (faces.corners) {
     if (!geo.getAttribute('normal')) geo.computeVertexNormals()
     g.add(new THREE.Mesh(geo, standardMaterial(hasColor)))
   } else {
@@ -2550,9 +2558,8 @@ function showStart(note, isErr) {
   $('drop-explain').replaceChildren(...['glb', 'gltf', 'ply', 'stl', 'obj', '3mf', 'splat', 'fbx', 'pcd', 'gcode', 'blend'].map((k) => Object.assign(document.createElement('li'), { textContent: t('fmt_' + k) })))
   $('drop-gate').hidden = !pendingFile
   const n = $('drop-note')
-  n.hidden = !note
-  n.className = isErr ? 'drop-note' : 'drop-note info'
-  n.textContent = note || ''
+  n.classList.toggle('info', !isErr)
+  showLoadNotice(n, note || '', isErr ? 'error' : 'info')
   if (!model) setStateAttr('start')
   $('b-pick').focus({ preventScroll: true })
 }
@@ -2560,7 +2567,7 @@ function hideStart() {
   pendingFile = null
   $('drop').hidden = true
   $('drop').classList.remove('over')
-  $('drop-note').hidden = true
+  showLoadNotice($('drop-note'), '')
   $('drop-gate').hidden = true
 }
 $('drop').addEventListener('click', (e) => {
@@ -2841,10 +2848,7 @@ $('b-gate-cancel').onclick = () => {
 // ---------- A/B comparison (stage 1: two views side by side, B in memory only) ----------
 // B is never written to the session store (the kept copy stays A's alone), and nothing of B is scaled: a unit that differs is only marked.
 function cmpStatus(text = '', kind = 'loading') {
-  const status = $('cmp-status')
-  status.textContent = text
-  status.hidden = !text
-  status.dataset.kind = text ? kind : ''
+  showLoadNotice($('cmp-status'), text, kind)
 }
 const cmpSizeText = (size, u) => `${fmtLen(size[0])} × ${fmtLen(size[1])} × ${fmtLen(size[2])} ${u}`
 function updateCompareHeads() {

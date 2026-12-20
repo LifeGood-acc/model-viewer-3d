@@ -25,7 +25,8 @@ Playwright Chromium headless mit `http://127.0.0.1:8765/h/index.html?file=plate-
 | A und B mit `plate-points.ply` | A und B in Millimetern bestätigen, für beide +Y und „Gleicher Ursprung“ verwenden. RMS und Maximum in beiden Richtungen sind 0 mm. |
 | B durch `plate-points-plus-5.ply` ersetzen | B wieder in Millimetern bestätigen. Gleicher Ursprung bei gleicher Aufwärtsachse ergibt in beiden Richtungen 5 mm. |
 | B durch `plate-mesh.ply` ersetzen | Die Abweichungskarte erklärt, dass gemischte Punkt- und Netzdaten nicht vergleichbar sind. |
-| A und B durch `invalid.ply` und danach `invalid-face.ply` zu ersetzen versuchen | Die bisherigen Modelle bleiben sichtbar. Die zweite Datei hat endliche Punkte, aber eine ungültige Flächenreferenz. Abbrechen und Esc prüfen. |
+| A und B durch `invalid.ply`, `invalid-face.ply`, `invalid-duplicate-face.ply` und `invalid-conflicting-face.ply` zu ersetzen versuchen | Jede Datei erzeugt eine sichtbare Fehlermeldung. Beide bisherigen Modelle und die zugewiesene Einheit von A bleiben erhalten. Esc blendet die Meldung von A aus. |
+| Danach `valid-colored-face.ply` in B und `plate-mesh.ply` in A öffnen | B zeigt ein farbiges Dreieck mit der alternativen PLY-Feldbezeichnung `vertex_index`. A zeigt das indizierte Netz mit 12 Dreiecken. |
 | `local-flat.ply` und `local-plus-2.ply` vergleichen | Beide Einheiten per Tab, Pfeiltasten und Enter bestätigen, Ursprung und +Y beibehalten. Eine Fläche bleibt blau bei 0 mm, die andere erscheint orange bei 2 mm. Die Legende reicht von 0 bis 2 mm, RMS ist in beiden Richtungen rund 1,4142 mm. |
 | `plate-mesh.ply` als A | Die Netzprüfung findet 12 Dreiecke. |
 | `plate-mm.3mf` als A | Info zeigt 120 × 50 × 6 mm. |

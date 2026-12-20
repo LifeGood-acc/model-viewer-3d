@@ -116,23 +116,46 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   await wait(`!${el('cmp-open')}.disabled`, 'cancelled B replacement settles')
   check(await ev(`window.__h.compare.model === ${bBefore} && ${el('cmp-status')}.hidden`), 'cancelled replacement retains B')
 
-  for (const name of ['invalid.ply', 'invalid-face.ply']) {
+  const sameModels = `window.__h.parts[0]?.obj === ${aBefore} && window.__h.compare.model === ${bBefore}`
+  const errorShown = async (id, role) => {
+    const selector = `#${id}[role="${role}"][data-kind="error"]:not([hidden])`
+    return await visible(id) && await ev(`Boolean(document.querySelector(${JSON.stringify(selector)})?.textContent.trim())`)
+  }
+  for (const [name, diagnostic] of [
+    ['invalid.ply', null],
+    ['invalid-face.ply', /ungültigen Eckpunkt/],
+    ['invalid-duplicate-face.ply', /doppelte oder widersprüchliche Felddefinitionen/],
+    ['invalid-conflicting-face.ply', /doppelte oder widersprüchliche Felddefinitionen/],
+  ]) {
     await chooseFile('file-input-b', name)
-    // Wait for settlement, then assert failure separately so success or an unexpected diagnostic cannot time out the rest of the cases.
+    // Wait for settlement, then assert failure separately so unexpected success cannot time out the rest.
     await wait(`!${el('cmp-open')}.disabled`, `invalid B replacement settles: ${name}`)
-    check(await ev(`!${el('cmp-status')}.hidden && ${el('cmp-status')}.dataset.kind === 'error' && ${el('cmp-status')}.textContent.trim().length > 0 && window.__h.compare.model === ${bBefore}`), `B error renders and original model stays after ${name}`)
+    check(await errorShown('cmp-status', 'status') && await ev(sameModels), `B shows an error and both original models stay after ${name}`)
     await chooseFile('file-input', name)
     await wait("document.documentElement.dataset.state !== 'loading'", `invalid A replacement settles: ${name}`)
-    check(await ev(`!${el('drop-note')}.hidden && ${el('drop-note')}.classList.contains('err') && ${el('drop-note')}.textContent.trim().length > 0 && window.__h.parts[0].obj === ${aBefore} && ${el('ply-unit-confirm')}.hidden`), `A error renders and original model and assigned unit stay after ${name}`)
-    if (name === 'invalid-face.ply') {
-      check([await text('cmp-status'), await text('drop-note')].every((s) => /ungültigen Eckpunkt/.test(s)), 'finite points with invalid face references report the index error for A and B')
+    check(await errorShown('drop-note', 'alert') && await ev(`${sameModels} && !${el('drop')}.hidden && ${el('ply-unit-confirm')}.hidden`), `A shows an error and both original models and the assigned unit stay after ${name}`)
+    if (diagnostic) {
+      check([await text('cmp-status'), await text('drop-note')].every((s) => diagnostic.test(s)), `A and B report the specific rejection of ${name}`)
     }
-    if (await visible('drop-note')) await key('Escape')
+    if (await visible('drop-note')) {
+      await key('Escape')
+      check(await ev(`${el('drop-note')}.hidden && !${el('drop-note')}.dataset.kind`), 'Escape clears the A notice before the next replacement')
+    }
   }
 
-  await loadB('plate-mesh.ply')
+  await loadB('valid-colored-face.ply')
+  check(await ev(`(() => {
+    const { compare, parts } = window.__h
+    const geo = compare.model?.children[0]?.geometry
+    return compare.info()?.tris === 1 && compare.model !== ${bBefore} && parts[0]?.obj === ${aBefore} &&
+      geo?.index === null && geo.getAttribute('position').count === 3 && geo.getAttribute('color').count === 3
+  })()`), 'B recovers with an expanded face-color mesh using the legacy index name')
   await measureWithBUnit()
   check(/zwei statische Netze/.test(await text('dev-status')), 'mixed mesh/cloud explains unsupported comparison')
+
+  await chooseFile('file-input', 'plate-mesh.ply')
+  await wait("document.documentElement.dataset.state !== 'loading'", 'valid A replacement settles')
+  check(await ev(`window.__h.parts[0]?.kind === 'mesh' && window.__h.parts[0].tris === 12 && window.__h.parts[0].obj.geometry.index?.count === 36 && window.__h.parts[0].obj !== ${aBefore} && window.__h.compare.info()?.name === 'valid-colored-face.ply' && ${el('drop-note')}.hidden`), 'A recovers with the indexed mesh and keeps the valid mesh in B')
 
   await open('local-flat.ply')
   check(/PLY has no unit/.test(await text('ply-unit-confirm')), 'EN PLY: unit assumption shown')
