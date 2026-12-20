@@ -127,6 +127,7 @@ renderer.localClippingEnabled = true // the section plane clips per material
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000)
 const projection = createViewportProjection(camera)
+let comparisonZoomFit = null // the last comparison fit, even while A carries that view after closing B
 camera.up.set(0, 1, 0)
 scene.add(camera)
 let studioUiRef = null // the studio ui, once it exists (the background asks it for the look's own)
@@ -199,7 +200,8 @@ function requestRender() {
 /** After a drawn frame: the cube, the scale bar, the zoom and the status bar follow the camera (shared/view-info.js; the numbers come from the camera and the mesh). */
 function viewFrame() {
   if (!chrome || !(model || isSplat)) return
-  chrome.view.frame({ matrix: camera.matrixWorld.elements, distance: camera.position.distanceTo(controls.target), fov: camera.fov, viewH, fit: fitDistance(diag / 2, camera.fov, camera.aspect), grid: { on: !!gridObj && state.grid, step: gridStep } })
+  const fit = comparisonZoomFit ?? fitDistance(diag / 2, camera.fov, camera.aspect)
+  chrome.view.frame({ matrix: camera.matrixWorld.elements, distance: camera.position.distanceTo(controls.target), fov: camera.fov, viewH, fit, grid: { on: !!gridObj && state.grid, step: gridStep } })
 }
 controls.addEventListener('change', () => {
   projection.remember()
@@ -208,17 +210,20 @@ controls.addEventListener('change', () => {
 })
 
 // The stage follows the window, side panel and toolbar (layout in shared/shell.js).
-// In a side-by-side comparison the deviation controls and legend take space below both canvases.
+// In a side-by-side comparison the cube and scale sit above both canvases, and the expanded dock below them.
 let viewH = 1 // the height of the view in pixels (read when the view changes size, not at every frame)
 function resize() {
   const s = $('stage')
-  if (cmpView.active && !cmpView.overlay && ($('cmp-map').matches('[open]:not([hidden])') || !$('dev-results').hidden)) {
+  if (cmpView.active && !cmpView.overlay && (
+    $('cmp-map').matches('[open]:not([hidden])') || $('cmp-nums').matches('[open]:not([hidden])') || !$('dev-results').hidden
+  )) {
     const bottom = s.getBoundingClientRect().top + s.clientTop + s.clientHeight
     const dock = $('cmp-dock').getBoundingClientRect()
     s.style.setProperty('--cmp-dock-space', `${Math.ceil(bottom - dock.top) + 6}px`)
   } else {
     s.style.removeProperty('--cmp-dock-space')
   }
+  placeCompareCube()
   const w = Math.max(1, s.clientWidth)
   const h = Math.max(1, canvas.clientHeight)
   viewH = h
@@ -226,7 +231,6 @@ function resize() {
   renderer.setSize(wa, h, false)
   projection.resize(wa / h)
   if (cmpView.active && !cmpView.overlay) cmpView.resize(w - wa, h)
-  placeCompareCube()
   requestRender()
 }
 // In the comparison the headers (and the unit note, one line or several) cover the top of the view: the orientation cube sits under them.
@@ -355,6 +359,7 @@ function disposeObject(root) {
 
 function disposeModel() {
   deviation?.reset()
+  setComparisonZoomFit(null)
   if (chrome) chrome.resetMulti() // "Select several" is off again for the next file
   stopAnimation()
   measure.clearAll() // the measurements belong to the file
@@ -2173,6 +2178,10 @@ $('b-shot').onclick = async () => {
 }
 
 // ---------- preset views ----------
+function setComparisonZoomFit(distance) {
+  comparisonZoomFit = distance
+  if (chrome) $('status-zoom').title = t(distance === null ? 'ch_s_zoom_tip' : 'cmp_zoom_tip')
+}
 function applyPreset(name) {
   if (!model) return
   // every view fits the whole model (distance from the size, target in the middle), so it works from wherever the camera is
@@ -2182,7 +2191,9 @@ function applyPreset(name) {
   projection.reset(!!both)
   cmpView.resetProjection(!!both)
   const c = both ? new THREE.Vector3(...both.center) : center
-  const d = fitDistance(both ? both.radius : diag / 2, camera.fov, camera.aspect) * presetScale(name)
+  const fit = fitDistance(both ? both.radius : diag / 2, camera.fov, camera.aspect)
+  setComparisonZoomFit(both ? fit : null)
+  const d = fit * presetScale(name)
   camera.position.copy(c).addScaledVector(new THREE.Vector3(...presetDirection(name)), d)
   controls.target.copy(c)
   controls.update()
@@ -2897,7 +2908,7 @@ function updateCompareHeads() {
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
   updateCompareNumbers(u)
   deviation?.refresh()
-  placeCompareCube()
+  resize()
 }
 const CMP_ROW_TEXT = { tris: 'cmp_n_tris', parts: 'cmp_n_parts', size_x: 'cmp_n_size_x', size_y: 'cmp_n_size_y', size_z: 'cmp_n_size_z', volume: 'cmp_n_volume' }
 const CMP_NUM_MAX_TRIS = 500000 // the volume of a file is only worked out up to this many triangles (as for A's own check)
@@ -3209,8 +3220,10 @@ const viewportResize = new ResizeObserver(resize)
 viewportResize.observe($('stage'))
 viewportResize.observe($('cmp-dock'))
 $('cmp-map').addEventListener('toggle', resize)
+$('cmp-nums').addEventListener('toggle', resize)
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: false, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
+viewportResize.observe($('measure-bar'))
 initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
 $('b-measure').parentNode.appendChild($('b-compare')) // Compare is a tool: it lives in the tools group (after Export), so a new layout of the bar puts it back there and not behind More, and it takes the group's narrow gap
 $('point-controls').append($('pt-sec'))

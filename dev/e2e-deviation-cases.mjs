@@ -83,6 +83,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   async function comparisonRows() {
     await ev(`${el('cmp-nums')}.querySelector('summary').focus()`)
     if (!await ev(`${el('cmp-nums')}.open`)) await key('Enter')
+    await frame()
     return ev(`[...${el('cmp-nums-table')}.querySelectorAll('tr')].filter(row => row.getClientRects().length)
       .map(row => [...row.cells].map(cell => cell.textContent.trim()))`)
   }
@@ -90,6 +91,16 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const mapShown = () => visible('dev-results')
   const frame = () => ev('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
   const canvasHeight = () => ev(`${el('gl')}.clientHeight`)
+  const zoomPercent = () => ev(`${el('status-zoom')}.querySelector('[data-src]')?.textContent`)
+  const closeBUnobstructed = () => ev(`(() => {
+    const close = ${el('cmp-close-b')}
+    const button = close.getBoundingClientRect()
+    const scale = ${el('scalebar')}.getBoundingClientRect()
+    const separate = scale.bottom <= button.top || scale.top >= button.bottom ||
+      scale.right <= button.left || scale.left >= button.right
+    return scale.width > 0 && separate && [button.left + 2, button.right - 2].every(x =>
+      close.contains(document.elementFromPoint(x, button.top + button.height / 2)))
+  })()`)
   async function setViewport(width, height) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await frame()
@@ -242,6 +253,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       `${lang}: unit confirmation leaves B geometry unchanged`)
     let savedMeasurement
     let chosenPose
+    let chosenZoom
     const sameMap = async () => await mapShown() && (await text('dev-values')) === local
     async function checkLayoutState(step, compare = true) {
       const current = await readSurfaceMeasurement(ev)
@@ -251,6 +263,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       check(chosenPose && poses.length === (compare ? 2 : 1) &&
         poses.every((pose, i) => pose.every((v, j) => Math.abs(v - chosenPose[i][j]) < 1e-8)),
         `${lang}: ${step} keeps the chosen angle, target and zoom`)
+      check(chosenZoom && await zoomPercent() === chosenZoom, `${lang}: ${step} keeps the displayed zoom percentage`)
     }
     try {
       await setViewport(1360, 890)
@@ -266,6 +279,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
           css.includes('rgb(37, 99, 235)') && css.includes('rgb(239, 72, 35)')
       })()`), `${lang}: 0–2 mm color legend visible without scrolling at 1360 × 890`)
       check(await fitComparison(), `${lang}: Fit All shows all of A and B above the open dock at 1360 × 890`)
+      check(await zoomPercent() === '100 %', `${lang}: fitting both models sets the comparison zoom reference to 100%`)
       const fittedPoses = await comparisonPoses(ev)
       check(await ev(`(() => {
         const panel = ${el('cmp-map')}
@@ -281,19 +295,24 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
         check(await seesBothRegions(ev), `${lang}: rendered pixels show blue and orange on A and B`)
       }
       await key('m')
+      await frame()
       savedMeasurement = await measureVisibleSurface(ev, send)
       check(savedMeasurement !== null, `${lang}: pointer still measures 70 mm across the visible A surface`)
       await key('m')
+      await frame()
       const frontPose = await comparisonPoses(ev)
       check(frontPose.length === 2 && frontPose.every((pose, i) => pose.slice(6, 10).some((v, j) =>
         Math.abs(v - fittedPoses[i][6 + j]) > 1e-8)), `${lang}: the user chooses a different camera angle`)
       await key('-')
       await frame()
       chosenPose = await comparisonPoses(ev)
+      chosenZoom = await zoomPercent()
       check(chosenPose.length === 2 && chosenPose.every((pose, i) => {
         const distance = (p) => Math.hypot(p[0] - p[3], p[1] - p[4], p[2] - p[5])
         return distance(pose) > distance(frontPose[i])
-      }) && await modelsFit(ev), `${lang}: deliberate front view and zoom form a fully visible starting view`)
+      }), `${lang}: native Minus increases both camera distances`)
+      check(await modelsFit(ev), `${lang}: deliberate front view and zoom form a fully visible starting view`)
+      check(chosenZoom === '85 %', `${lang}: the zoom indicator follows the user's zoom from the comparison fit`)
       await checkLayoutState('starting view')
 
       const wideHeight = await canvasHeight()
@@ -307,6 +326,11 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
         `${lang}: both models and the same map stay visible in the narrower view, without Fit All`)
       await checkLayoutState('resize to 760 × 890')
 
+      await setViewport(850, 720)
+      check(await modelsFit(ev) && await sameMap(), `${lang}: both models and the measured map stay visible at 850 × 720`)
+      check(await closeBUnobstructed(), `${lang}: the scale leaves Close B reachable edge to edge at 850 × 720 with settings open`)
+      await checkLayoutState('resize to 850 × 720')
+
       const openHeight = await canvasHeight()
       await ev(`${el('cmp-map')}.querySelector('summary').focus()`)
       await key('Enter')
@@ -314,6 +338,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       check(!await ev(`${el('cmp-map')}.open`) && await canvasHeight() > openHeight && await modelsFit(ev) && await sameMap(),
         `${lang}: closing settings returns view space and keeps both models and the measured map visible without Fit All`)
       check(await seesBothRegions(ev), `${lang}: both map colors are still rendered after resize and closing settings`)
+      check(await closeBUnobstructed(), `${lang}: the scale leaves Close B reachable edge to edge after closing settings at 850 × 720`)
       await checkLayoutState('closing settings')
     } finally {
       await setViewport(1180, 800)
@@ -373,12 +398,13 @@ async function modelsFit(ev, compare = true) {
     const b = a.compare
     const models = [[a, a.parts[0].obj]]
     const dockTop = ${compare} ? document.getElementById('cmp-dock').getBoundingClientRect().top : Infinity
+    const cubeBottom = ${compare} ? document.getElementById('viewcube').getBoundingClientRect().bottom : -Infinity
     if (${compare}) models.push([b, b.model.children[0]])
     return models.every(([view, obj]) => {
       const canvas = view.renderer.domElement
       const r = canvas.getBoundingClientRect()
       const pixelRatio = view.renderer.getPixelRatio()
-      if (r.bottom > dockTop || Math.abs(canvas.height / pixelRatio - r.height) > 1 ||
+      if (r.top < cubeBottom || r.bottom > dockTop || Math.abs(canvas.height / pixelRatio - r.height) > 1 ||
           Math.abs(view.camera.aspect * r.height - r.width) > 1) return false
       const pos = obj.geometry.getAttribute('position')
       const p = obj.position.clone()

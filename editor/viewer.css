@@ -22,7 +22,16 @@ body { --orca-ring: var(--on-text); }
 #gl-b[hidden] { display: none; }
 #gl-b:focus-visible { outline: 2px solid var(--orca-ring, var(--on)); outline-offset: -2px; }
 #stage.cmp-on #gl { right: 50%; width: 50%; }
-#stage.cmp-on:not(.cmp-overlay) :is(#gl, #gl-b) { height: max(1px, calc(100% - var(--cmp-dock-space, 0px))); }
+#stage.cmp-on:not(.cmp-overlay) {
+  --cmp-cube-size: 56px;
+  --cmp-view-top: calc(var(--cmp-cube-top, 8px) + var(--cmp-cube-size) + 16px);
+}
+#stage.cmp-on:not(.cmp-overlay) :is(#gl, #gl-b) {
+  top: var(--cmp-view-top);
+  height: max(1px, calc(100% - var(--cmp-view-top) - var(--cmp-dock-space, 0px)));
+}
+#stage.cmp-on:not(.cmp-overlay) :is(.viewcube, .cube-canvas) { width: var(--cmp-cube-size); height: var(--cmp-cube-size); }
+#stage.cmp-on .scalebar { top: var(--cmp-cube-top, 8px); bottom: auto !important; }
 .cmp[hidden] { display: none; }
 #stage.cmp-on .viewcube { top: var(--cmp-cube-top, 8px) !important; } /* under the headers and the unit note; the shared view code resets an inline top, this rule keeps it */
 .cmp { position: absolute; inset: 0; pointer-events: none; font-size: 12px; }
@@ -65,6 +74,7 @@ body { --orca-ring: var(--on-text); }
   background: var(--bg);
 }
 #stage.cmp-on #point-controls { top: var(--cmp-cube-top, 72px); }
+#stage.cmp-on:not(.cmp-overlay) #point-controls { left: calc(var(--cmp-cube-size) + 16px); }
 #point-controls [type="range"] { width: min(105px, 22vw); }
 #cmp-map, #dev-results { align-self: flex-end; width: min(420px, 100%); }
 #dev-results {
