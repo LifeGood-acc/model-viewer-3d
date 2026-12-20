@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.40.0
+
+Release notes are in `RELEASE-NOTES-0.40.0.md`.
+
+- **Deviation map for A/B comparison.** Compare two meshes or two point clouds using confirmed units and up axes. The map shows local unsigned distances on a shared millimeter scale, with RMS and maximum for each direction. Choose the same origin or align B by floor and center.
+- **PLY units and geometry.** Assign a unit to unitless PLY files for dimensions, measurements, and comparison. PLY files with faces are treated as meshes, and malformed, duplicate, or conflicting face data is rejected. Failed replacement attempts show an error and keep the previous model available.
+- **Comparison controls and framing.** The views stay clear of the controls as the viewport changes, and the deviation legend stays next to the map. The numeric comparison still shows counts when units differ and explains why dimensions and volume are unavailable.
+- The repository now includes a linked German README, recognizes files with carriage-return line endings during text format detection, and runs its tests, vendored build check, and privacy check in GitHub Actions.
+
 ## 0.39.0
 
 Release notes: `RELEASE-NOTES-0.39.0.md`.
