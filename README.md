@@ -256,6 +256,8 @@ Shortcuts are ignored while you type in the part filter. The section plane and t
 
 ## Install
 
+See the [changelog](CHANGELOG.md) for version history and release notes.
+
 Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-acc/model-viewer-3d](https://github.com/LifeGood-acc/model-viewer-3d). Orca's community plugin directory lists public repositories with the topic `orca-plugin` (community plugins are not reviewed by the Orca team). To try a checkout directly: `orca plugin dev load <folder>`.
 
 In Orca open **Settings → Plugins**, find **3D Model Viewer**, check what it can access (nothing), install and enable it.

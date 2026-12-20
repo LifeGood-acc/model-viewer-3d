@@ -2,7 +2,7 @@
 
 ## 0.40.0
 
-Release notes are in `RELEASE-NOTES-0.40.0.md`.
+[Release notes](docs/releases/0.40.0.md)
 
 - **Deviation map for A/B comparison.** Compare two meshes or two point clouds using confirmed units and up axes. The map shows local unsigned distances on a shared millimeter scale, with RMS and maximum for each direction. Choose the same origin or align B by floor and center.
 - **PLY units and geometry.** Assign a unit to unitless PLY files for dimensions, measurements, and comparison. PLY files with faces are treated as meshes, and malformed, duplicate, or conflicting face data is rejected. Failed replacement attempts show an error and keep the previous model available.
@@ -11,7 +11,7 @@ Release notes are in `RELEASE-NOTES-0.40.0.md`.
 
 ## 0.39.0
 
-Release notes: `RELEASE-NOTES-0.39.0.md`.
+[Release notes](docs/releases/0.39.0.md)
 
 - **Blender files open:** `.blend` files (Blender 2.80 and newer; measured with a real Blender 4.3 file, the older mesh layouts, 32-bit pointers, big endian and the 4.4 field names are covered by tests with synthetic files only) are shown like the other formats: the objects of the file as a part tree (Blender parents and children, transforms including the parent inverse), meshes triangulated with smooth or flat shading as saved, and the color, metalness and roughness of each material's Principled BSDF (one part per material slot). Part list, views, measuring, section plane, comparison and export (GLB, OBJ, STL, PLY, 3MF) work as for any other model. Blender's Z up is turned to the viewer's Y up.
 - **Huge helper surfaces:** a mesh object whose world size is more than 20 times the median of all mesh objects (needs at least 3 meshes; Dot.blend has a 200 m backdrop plane next to a 3 m model) is hidden at the start and left out of the framing and the model size, so the model fills the view; a note names it, and it can be switched on in the part tree. Covered by a reader test and a check in the browser (`dev/e2e-blend.mjs`).
@@ -25,14 +25,14 @@ Release notes: `RELEASE-NOTES-0.39.0.md`.
 
 ## 0.38.3
 
-Release notes: `RELEASE-NOTES-0.38.3.md`.
+[Release notes](docs/releases/0.38.3.md)
 
 - **Export size verdict corrected:** Orca opens a copy in a tab only up to 50 MiB, whatever the format (binary or text); between 50 and 64 MiB a copy can be saved but not opened in a tab (drop it into the viewer or choose *Open another file…*), and over 64 MiB the Save dialog refuses it. This corrects the statement in 0.38.2 and 0.36.2 that binary copies open in a tab up to 64 MiB. Measured in the Orca window (1.4.305): a binary STL of 54.9 MB is refused with "File too large: 54.9MB exceeds 50MB limit", one of 45 MB opens. The 64 MiB limit applies to the Save dialog only. README updated.
 - Same permissions: `sandboxed-ui`, no capabilities, no network, no `eval`.
 
 ## 0.38.2
 
-Release notes: `RELEASE-NOTES-0.38.2.md`.
+[Release notes](docs/releases/0.38.2.md)
 
 - **No console error for files with several parts:** the rows *Parts* and *Objects* of the info card now have an origin (file), so opening a GLB, 3MF or G-code file no longer logs "no origin declared" and the row is no longer marked as coming from the interface.
 - **Export size verdict:** a copy in a binary format (GLB, STL, 3MF, PLY and so on) is said to open in a tab up to 64 MiB, a text copy (OBJ) up to 50 MiB. Before, every copy over 50 MiB was reported as not openable. The limits are taken from Orca's source, not measured in the window. README updated.
@@ -41,7 +41,7 @@ Release notes: `RELEASE-NOTES-0.38.2.md`.
 
 ## 0.38.1
 
-Release notes: `RELEASE-NOTES-0.38.1.md`.
+[Release notes](docs/releases/0.38.1.md)
 
 - **New cover image:** the catalog cover shows the plugin's name, icon and a one-line description above a screenshot of the generated table scene with one part selected, in the dark studio look.
 - The README keeps its own screenshots; the cover is only for the catalog.
@@ -51,6 +51,9 @@ Release notes: `RELEASE-NOTES-0.38.1.md`.
 - Same permissions: `sandboxed-ui`, no capabilities, no network, no `eval`.
 - Public texts are English only: the German introduction of the README (*3D-Modelle ansehen*) is removed, and the German lines of the changelog are in English now (German interface terms only quoted in italics). `dev/english-check.mjs` (run by `dev/privacy-check.sh` and `test/english-text.test.mjs`) finds German sentences in the README, the changelog, the docs, the manifest and the comments of the shipped code; the German interface itself is unchanged.
 - Developer tools only: the privacy check (`dev/privacy-check.sh`) lets branch names under the publisher's name through only in Git metadata (real ref names, and the merge lines of real merge commits with more than one parent), no longer in file contents, diffs, other lines of a commit message or a "Merge …" line of a commit that is not a merge; `test/privacy-rule.test.mjs` has counter-probes for this. No change for users.
+
+<details>
+<summary>Earlier versions (0.1.0–0.38.0)</summary>
 
 ## 0.38.0
 
@@ -474,3 +477,5 @@ Fixes from the independent review (report 2).
 
 First version: GLB, PLY (meshes and point clouds), OBJ, STL and 3MF in a custom editor; wireframe, textures, grid, axes,
 bounding box; per-part visibility and colors with click-to-select; details; up-axis choice; English and German.
+
+</details>

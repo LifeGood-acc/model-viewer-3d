@@ -15,4 +15,5 @@ plugin catalog (new versions are paused until the move is confirmed).
 - **Cover and screenshots** (`docs/images/`, cover 1600 x 1000 = 16:10, made by `node dev/make-cover.mjs` as described in `docs/COVER.md`, icon 256 x 256) show only generated example scenes: `dev/make_samples.py` (a table scene, a textured sphere, a trefoil-knot point cloud, a torus). None shows a file from a real project; add new ones the same way.
 - **Names.** The display name must not start with the word "Orca"; the plugin id must not start with `orca-`.
 - **Versions and tags are final** (a moved tag is rejected). Release only from a clean `main`.
+- **Release notes.** Add each new version's notes at `docs/releases/<version>.md` and link to them from its entry in [the changelog](../CHANGELOG.md).
 - Nothing is published or pushed from this working copy; publishing is a separate decision.
