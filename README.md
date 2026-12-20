@@ -7,7 +7,7 @@ English · [Deutsch](README.de.md)
 Open a 3D model in Orca's editor tab and look at it: orbit, zoom, pan, surface or mesh, textures, and per-part colors and
 visibility. It runs entirely inside Orca, **offline, with no permissions**.
 
-![3D Model Viewer: a table with a vase and a ball in the view, the part tree on the left with the ball selected, and its part information, dimensions and volume on the right](docs/images/cover.png)
+![3D Model Viewer: a pipe clamp with blue triangle edges and a Watertight check mark](docs/images/cover.png)
 
 ## Quick start
 

@@ -6,7 +6,7 @@
 
 Ein 3D-Modell im Editor-Tab von Orca öffnen und ansehen: drehen, zoomen, verschieben, Oberfläche oder Drahtgitter anzeigen, Texturen sowie Farben und Sichtbarkeit einzelner Teile ändern. Der Viewer läuft komplett in Orca, **offline und ohne Berechtigungen**.
 
-![3D Model Viewer mit einem Tisch, einer Vase und einem Ball in der Ansicht; links der Teilebaum mit ausgewähltem Ball, rechts dessen Teileinformationen, Abmessungen und Volumen](docs/images/cover.png)
+![3D Model Viewer mit einer Rohrschelle, blauen Dreieckskanten und einem Häkchen bei „Watertight“](docs/images/cover.png)
 
 ## Schnellstart
 

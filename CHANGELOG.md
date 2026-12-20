@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.40.1
+
+[Release notes](docs/releases/0.40.1.md)
+
+- Update the cover with a pipe clamp, its triangle edges, and the watertight mesh result.
+
 ## 0.40.0
 
 [Release notes](docs/releases/0.40.0.md)

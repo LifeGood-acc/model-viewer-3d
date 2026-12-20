@@ -171,6 +171,6 @@ try {
     await shot('textured.png')
   }
 } catch (e) { console.error('ERROR', e.message); failures++ } finally { chrome.kill(); server.kill(); await sleep(500); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
-// the catalog cover: the framed scene of dev/cover-scene.mjs (never the old unframed page shot)
+// Render the verified clamp cover after the screenshots.
 if (!failures) await makeCover(out).catch((e) => { console.error('ERROR', e.message); failures++ })
 process.exit(failures ? 1 : 0)
