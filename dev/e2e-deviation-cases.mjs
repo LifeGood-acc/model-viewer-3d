@@ -5,7 +5,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const text = (id) => ev(`${el(id)}.textContent`)
   const wait = (exp, label = exp) => waitFor(exp, 12000, label)
   const idle = () => wait("document.documentElement.dataset.tools === 'idle'")
-  const keys = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39, '2': 50, c: 67, m: 77 }
+  const keys = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39, '2': 50, c: 67, m: 77, r: 82 }
   async function key(name) {
     const printable = /^[a-z]$/.test(name)
     const code = printable ? 'Key' + name.toUpperCase() : name === '2' ? 'Digit2' : name
@@ -88,6 +88,14 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   }
   const done = () => wait(`!${el('dev-run')}.disabled`, 'deviation worker settles')
   const mapShown = () => visible('dev-results')
+  const frame = () => ev('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  const canvasHeight = () => ev(`${el('gl')}.clientHeight`)
+  async function fitComparison() {
+    await ev(`${el('gl')}.focus()`)
+    await key('r')
+    await frame()
+    return bothModelsFit(ev)
+  }
   const aBefore = 'window.__deviationA'
   const bBefore = 'window.__deviationB'
 
@@ -230,7 +238,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       `${lang}: unit confirmation leaves B geometry unchanged`)
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 890, deviceScaleFactor: 1, mobile: false })
-      await ev('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+      await frame()
       check(await ev(`(() => {
         const scale = document.querySelector('.dev-scale')
         const css = getComputedStyle(scale).backgroundImage
@@ -242,10 +250,36 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
           box.top >= 0 && box.bottom <= innerHeight && labels.join('|') === '0 mm|2 mm' &&
           css.includes('rgb(37, 99, 235)') && css.includes('rgb(239, 72, 35)')
       })()`), `${lang}: 0–2 mm color legend visible without scrolling at 1360 × 890`)
+      check(await fitComparison(), `${lang}: Fit All shows all of A and B above the open dock at 1360 × 890`)
+      check(await ev(`(() => {
+        const panel = ${el('cmp-map')}
+        return panel.open && panel.scrollTop === 0 &&
+          ['dev-b-unit', 'dev-b-up', 'dev-align', 'dev-run', 'dev-clear'].every(id => {
+            const control = document.getElementById(id)
+            const r = control.getBoundingClientRect()
+            return r.width > 0 && control.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          })
+      })()`), `${lang}: open map controls are reachable without scrolling`)
       if (await mapShown()) {
         await key('2')
         check(await seesBothRegions(ev), `${lang}: rendered pixels show blue and orange on A and B`)
       }
+      await key('m')
+      check(await measuresVisibleSurface(ev, send), `${lang}: pointer still measures 70 mm across the visible A surface`)
+      await key('m')
+
+      const wideHeight = await canvasHeight()
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false })
+      await frame()
+      check(await fitComparison() && await canvasHeight() < wideHeight,
+        `${lang}: Fit All uses the resized view with the dock still open`)
+      const openHeight = await canvasHeight()
+      await ev(`${el('cmp-map')}.querySelector('summary').focus()`)
+      await key('Enter')
+      await frame()
+      check(!await ev(`${el('cmp-map')}.open`) && await canvasHeight() > openHeight && await fitComparison() &&
+        await mapShown() && (await text('dev-values')) === local,
+        `${lang}: closing settings returns view space and keeps the map and its measurement visible`)
     } finally {
       await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 800, deviceScaleFactor: 1, mobile: false })
     }
@@ -260,6 +294,10 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       (await text('cmp-a')).includes('mm') && mixedRows.some(([name]) => name === triangleRow) &&
       !mixedRows.some(([name]) => /^(Größe [XYZ]|Volumen|Size [XYZ]|Volume)$/.test(name)),
       `${lang}: different manually assigned units leave counts and explain the missing dimensions and volume`)
+    await press('b-compare')
+    await frame()
+    check(await ev(`${el('gl-b')}.hidden && ${el('gl')}.clientHeight === ${el('stage')}.clientHeight &&
+      ${el('gl')}.clientWidth === ${el('stage')}.clientWidth`), `${lang}: closing comparison restores the full single view`)
   }
 
   await open('plate-mesh.ply')
@@ -276,6 +314,56 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   await key('Enter')
   await done()
   check(await mapShown() && (await text('dev-values')).match(/max 0 mm/g)?.length === 2, 'identical 3MF meshes: zero with their file units')
+}
+
+async function bothModelsFit(ev) {
+  return ev(`(() => {
+    const a = window.__h
+    const b = a.compare
+    const dockTop = document.getElementById('cmp-dock').getBoundingClientRect().top
+    return [[a, a.parts[0].obj], [b, b.model.children[0]]].every(([view, obj]) => {
+      const canvas = view.renderer.domElement
+      const r = canvas.getBoundingClientRect()
+      const pixelRatio = view.renderer.getPixelRatio()
+      if (r.bottom > dockTop || Math.abs(canvas.height / pixelRatio - r.height) > 1 ||
+          Math.abs(view.camera.aspect * r.height - r.width) > 1) return false
+      const pos = obj.geometry.getAttribute('position')
+      const p = obj.position.clone()
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld).project(view.camera)
+        const x = r.left + r.width * (1 + p.x) / 2
+        const y = r.top + r.height * (1 - p.y) / 2
+        if (Math.abs(p.z) > 1 || x <= r.left || x >= r.right || y <= r.top || y >= r.bottom ||
+            document.elementFromPoint(x, y) !== canvas) return false
+      }
+      return true
+    })
+  })()`)
+}
+
+async function measuresVisibleSurface(ev, send) {
+  const targets = await ev(`(() => {
+    const { camera, modelRoot, parts, renderer } = window.__h
+    const obj = parts[0].obj
+    const r = renderer.domElement.getBoundingClientRect()
+    return [20, 90].map(x => {
+      const world = obj.position.clone().set(x, 32, 0).applyMatrix4(obj.matrixWorld)
+      const local = modelRoot.worldToLocal(world.clone()).toArray()
+      const p = world.project(camera)
+      return { x: r.left + r.width * (1 + p.x) / 2, y: r.top + r.height * (1 - p.y) / 2, local }
+    })
+  })()`)
+  for (const { x, y } of targets) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+  }
+  const measurement = await ev(`(() => {
+    const { measure } = window.__h
+    const [item] = measure.store.list()
+    return item?.kind === 'distance' ? { points: item.pts, value: measure.compute(item).value } : null
+  })()`)
+  return measurement !== null && Math.abs(measurement.value - 70) < 1 &&
+    measurement.points.every((p, i) => Math.hypot(...p.map((x, axis) => x - targets[i].local[axis])) < 1)
 }
 
 async function seesBothRegions(ev) {

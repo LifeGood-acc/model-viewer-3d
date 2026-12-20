@@ -205,12 +205,20 @@ controls.addEventListener('change', () => {
   cmpLink.fromA()
 })
 
-// The view is the #stage element: its size follows the window, the side panel and the toolbar (layout in shared/shell.js).
+// The stage follows the window, side panel and toolbar (layout in shared/shell.js).
+// In a side-by-side comparison the deviation controls and legend take space below both canvases.
 let viewH = 1 // the height of the view in pixels (read when the view changes size, not at every frame)
 function resize() {
   const s = $('stage')
+  if (cmpView.active && !cmpView.overlay && ($('cmp-map').matches('[open]:not([hidden])') || !$('dev-results').hidden)) {
+    const bottom = s.getBoundingClientRect().top + s.clientTop + s.clientHeight
+    const dock = $('cmp-dock').getBoundingClientRect()
+    s.style.setProperty('--cmp-dock-space', `${Math.ceil(bottom - dock.top) + 6}px`)
+  } else {
+    s.style.removeProperty('--cmp-dock-space')
+  }
   const w = Math.max(1, s.clientWidth)
-  const h = Math.max(1, s.clientHeight)
+  const h = Math.max(1, canvas.clientHeight)
   viewH = h
   const wa = cmpView.active && !cmpView.overlay ? Math.max(1, Math.floor(w / 2)) : w // side by side: A takes the left half, B the rest (overlay: A's view is the only one)
   renderer.setSize(wa, h, false)
@@ -2169,6 +2177,7 @@ function applyPreset(name) {
   // every view fits the whole model (distance from the size, target in the middle), so it works from wherever the camera is
   // side by side the view fits A and B together (the same camera for both), else A alone
   const both = cmpView.active && cmpView.hasModel ? unionFit([boundsBox, cmpView.box]) : null
+  if (both && !cmpView.overlay) resize() // use the current dock size even before its observer runs
   const c = both ? new THREE.Vector3(...both.center) : center
   const d = fitDistance(both ? both.radius : diag / 2, camera.fov, camera.aspect) * presetScale(name)
   camera.position.copy(c).addScaledVector(new THREE.Vector3(...presetDirection(name)), d)
@@ -3192,7 +3201,10 @@ $('file-input-b').onchange = (e) => {
   if (files.length) openCompareFile(files)
 }
 
-new ResizeObserver(resize).observe($('stage'))
+const viewportResize = new ResizeObserver(resize)
+viewportResize.observe($('stage'))
+viewportResize.observe($('cmp-dock'))
+$('cmp-map').addEventListener('toggle', resize)
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: false, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
 initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
