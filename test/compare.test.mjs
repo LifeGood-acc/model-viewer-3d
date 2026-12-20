@@ -192,6 +192,25 @@ test('B keeps its real size: no scaling, only a move onto A\'s floor and middle'
   view.end()
 })
 
+test('assigning B a unit updates metadata without moving, scaling or modifying its geometry', () => {
+  const { view } = harness()
+  const { obj } = box(2, 3, 4)
+  const source = { ...meta('b.ply'), unit: { short: 'm', assumed: true } }
+  const info = view.setModel(obj, source, aBox)
+  const positions = obj.children[0].geometry.attributes.position.array.slice()
+  const placement = obj.parent.parent.position.clone()
+  view.assignUnit('mm')
+  assert.deepEqual(view.info().unit, { short: 'mm', assigned: true })
+  assert.deepEqual(source.unit, { short: 'm', assumed: true })
+  assert.deepEqual(view.info().size, info.size)
+  assert.deepEqual(obj.children[0].geometry.attributes.position.array, positions)
+  assert.ok(obj.parent.parent.position.equals(placement))
+  assert.equal(view.model, obj)
+  view.setModel(box(1, 1, 1).obj, source, aBox)
+  assert.deepEqual(view.info().unit, source.unit, 'a new B does not inherit the previous assignment')
+  view.end()
+})
+
 test('a file whose "Up is" is Z is stood up without changing its extent in the file\'s own axes', () => {
   const { view } = harness()
   view.open()
@@ -272,15 +291,17 @@ test('Close B gives the file back and keeps the view; ending gives everything ba
   assert.equal(log.rendererDispose, 2)
 })
 
-test('the viewer gives B back when the file is closed, when a load fails, and when the page goes away', () => {
+test('the viewer frees B on exit and only commits a decoded candidate that is still current', () => {
   const js = read('viewer.js')
-  const fn = (name) => js.slice(js.indexOf(`function ${name}(`), js.indexOf(`function ${name}(`) + 700)
+  const end = js.slice(js.indexOf('function endCompare()'), js.indexOf('function compareErrorText('))
+  const loadB = js.slice(js.indexOf('async function openCompareFile('), js.indexOf("$('b-compare').onclick"))
   assert.ok(/endCompare\(\)/.test(js.slice(js.indexOf('async function closeModel()'), js.indexOf('async function closeModel()') + 400)), 'Close ends the comparison')
-  assert.ok(/endCompare\(\)/.test(fn('fail')), 'a failed load ends it')
   assert.ok(/addEventListener\('pagehide', \(\) => \{\s*endCompare\(\)/.test(js), 'the page going away gives B back')
-  assert.ok(/function endCompare\(\) \{\s*cmp\.seq\+\+/.test(js), 'a B that is still being read is dropped')
-  assert.ok(/cmpView\.release\(\) \/\/ the file B before goes first/.test(js), 'a replaced B is released before the new one is decoded')
-  assert.ok(/if \(seq !== cmp\.seq \|\| !cmpView\.active \|\| !model\) return disposeObject\(obj\)/.test(js), 'a B that arrives after the end is disposed, not shown')
+  assert.ok(end.includes('cmp.seq++') && end.includes('cmpView.end()'), 'ending invalidates loads and releases the view')
+  assert.ok(!loadB.includes('cmpView.release()'), 'replacement leaves the existing B alive during decoding')
+  const decoded = loadB.indexOf('await decodeBuffer(')
+  const guard = loadB.indexOf('if (seq !== cmp.seq || !cmpView.active || !model) return disposeObject(obj)')
+  assert.ok(decoded >= 0 && decoded < guard && guard < loadB.indexOf('cmpView.setModel('), 'the decoded candidate is checked before it replaces B')
 })
 
 // ---------- the single view is not touched ----------
@@ -360,7 +381,7 @@ test('numbers: the same unit gives counts, three sizes and the volume with B min
 
 test('numbers: different units compare only the counts, an unknown unit too, and nothing is converted', () => {
   const b = { tris: 1500, parts: 3, size: [1, 1, 1], volume: 1 }
-  for (const uc of [unitCompare({ short: 'mm' }, { short: 'm' }), unitCompare({ short: '' }, { short: '' }), unitCompare({ short: 'mm' }, { short: '' }), null]) {
+  for (const uc of [unitCompare({ short: 'mm' }, { short: 'm' }), unitCompare({ short: '' }, { short: '' }), unitCompare({ short: 'mm' }, { short: '' }), unitCompare({ short: 'm', assumed: true }, { short: 'm' }), null]) {
     const r = compareNumbers(A1, b, uc)
     assert.equal(r.lengths, false)
     assert.deepEqual(r.rows.map((x) => x.key), ['tris', 'parts'])

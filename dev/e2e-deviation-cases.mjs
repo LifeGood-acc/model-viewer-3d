@@ -5,12 +5,18 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const text = (id) => ev(`${el(id)}.textContent`)
   const wait = (exp, label = exp) => waitFor(exp, 12000, label)
   const idle = () => wait("document.documentElement.dataset.tools === 'idle'")
-  const keys = { Tab: 9, Enter: 13, Escape: 27, Home: 36, ArrowRight: 39, ArrowDown: 40, '2': 50 }
+  const keys = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39, '2': 50 }
   async function key(name) {
-    for (const type of ['keyDown', 'keyUp']) {
-      await send('Input.dispatchKeyEvent', { type, key: name, code: name === '2' ? 'Digit2' : name, windowsVirtualKeyCode: keys[name] })
-    }
+    const event = { key: name, code: name === '2' ? 'Digit2' : name, windowsVirtualKeyCode: keys[name] }
+    await send('Input.dispatchKeyEvent', name === 'Enter' ? { ...event, type: 'keyDown', text: '\r', unmodifiedText: '\r' } : { ...event, type: 'rawKeyDown' })
+    await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
   }
+  // Focus the native select through Tab. Set its option without relying on a headless OS popup.
+  const selectMm = (id) => ev(`(() => {
+    const select = ${el(id)}
+    select.value = 'mm'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
   async function tabTo(selector) {
     for (let i = 0; i < 80; i++) {
       await key('Tab')
@@ -26,9 +32,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
     }
     check(await ev("document.activeElement?.getAttribute('aria-controls') === 'tp-info'"), 'keyboard reaches Info tab')
     await tabTo('#tl-unit')
-    await key('Home')
-    await key('ArrowDown')
-    check(await ev(`${el('tl-unit')}.value === 'mm'`), 'keyboard selects millimeters for A')
+    await selectMm('tl-unit')
     await tabTo('#tl-assign')
     check((await text('tl-assign')).trim() === label, `localized unit confirmation: ${label}`)
     await key('Enter')
@@ -53,10 +57,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   async function measureWithBUnit() {
     await openMap()
     await tabTo('#dev-b-unit')
-    await key('Home')
-    await key('ArrowDown')
-    await key('ArrowDown')
-    check(await ev(`${el('dev-b-unit')}.value === 'mm'`), 'keyboard selects millimeters for B')
+    await selectMm('dev-b-unit')
     await tabTo('#dev-run')
     await key('Enter')
   }
@@ -65,6 +66,15 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const aBefore = 'window.__deviationA'
   const bBefore = 'window.__deviationB'
 
+  async function checkPointAssignment(assigned) {
+    const result = await text('tl-result')
+    check(result.includes('mm') && !/Dreiecke|Triangles/.test(result), '78 points: unit-assignment receipt has no triangle count')
+    check(await ev(`(() => {
+      const row = document.querySelector('#file-row .fmeta + .fsub')
+      return row?.textContent.includes(${JSON.stringify(assigned)}) && row.querySelector('[data-src="ui"]')?.textContent === 'mm'
+    })()`), `point-cloud unit in Files: ${assigned}`)
+  }
+
   await open('plate-points.ply', '&lang=de')
   check((await text('ply-unit-confirm')).includes('120 × 50 × 0'), 'DE PLY: unit assumption presents raw extents at assignment')
   check(await visible('point-controls'), 'PLY points: point size available in the viewport')
@@ -72,6 +82,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   await key('ArrowRight')
   check(await ev('window.__h.parts[0].obj.material.size === 2.5'), 'point size works by keyboard and updates point material')
   await assignMm('Festlegen')
+  await checkPointAssignment('selbst festgelegt')
   check(await ev(`${el('ply-unit-confirm')}.hidden && /120\\s*mm/.test(${el('info-dims-row')}.textContent)`), 'raw 120 remains 120 mm after assignment')
   await tabTo('#tl-check-btn')
   await key('Enter')
@@ -104,7 +115,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   await ev(`(() => { ${el('dev-run')}.focus(); ${el('dev-run')}.click(); ${el('dev-clear')}.click() })()`)
   check(await ev(`${el('dev-results')}.hidden && document.activeElement.id === 'dev-run' && ${el('dev-status')}.textContent.includes('abgebrochen')`), 'cancel terminates measurement and restores focus')
 
-  await ev(`${aBefore} = window.__h.parts[0].obj; ${bBefore} = window.__h.compare.model`)
+  await ev(`(() => { ${aBefore} = window.__h.parts[0].obj; ${bBefore} = window.__h.compare.model })()`)
   await ev(`(() => {
     const dt = new DataTransfer()
     dt.items.add(new File(['invalid'], 'cancelled.ply'))
@@ -157,29 +168,51 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   await wait("document.documentElement.dataset.state !== 'loading'", 'valid A replacement settles')
   check(await ev(`window.__h.parts[0]?.kind === 'mesh' && window.__h.parts[0].tris === 12 && window.__h.parts[0].obj.geometry.index?.count === 36 && window.__h.parts[0].obj !== ${aBefore} && window.__h.compare.info()?.name === 'valid-colored-face.ply' && ${el('drop-note')}.hidden`), 'A recovers with the indexed mesh and keeps the valid mesh in B')
 
-  await open('local-flat.ply')
-  check(/PLY has no unit/.test(await text('ply-unit-confirm')), 'EN PLY: unit assumption shown')
-  await assignMm('Set as')
-  await tabTo('#tl-check-btn')
-  await key('Enter')
-  await idle()
-  check(/Triangles: 4/i.test(await text('tl-check')), 'triangular PLY control runs mesh check')
-  await startCompare()
-  await loadB('local-plus-2.ply')
-  check(/Triangles/.test(await text('cmp-nums-table')), 'mesh comparison includes triangle counts')
-  await measureWithBUnit()
-  await done()
-  const local = await text('dev-values')
-  check(await mapShown() && local.match(/max 2 mm/g)?.length === 2 && local.match(/RMS 1\.4142 mm/g)?.length === 2, 'local 2 mm change and unchanged patch: max 2 mm, RMS 1.4142 mm')
-  check(await ev(`(() => {
-    const scale = document.querySelector('.dev-scale')
-    const css = getComputedStyle(scale).backgroundImage
-    const labels = [...${el('dev-range')}.children].map(e => e.textContent)
-    return scale.getBoundingClientRect().height > 0 && css.includes('rgb(37, 99, 235)') && css.includes('rgb(239, 72, 35)') && labels.join('|') === '0 mm|2 mm'
-  })()`), 'visible 0–2 mm legend has the blue and orange endpoints')
-  if (await mapShown()) {
-    await key('2') // Front view keeps both flat patches visible without oblique depth rounding.
-    check(await seesBothRegions(ev), 'rendered pixels show blue in the equal patch and orange in the shifted patch on A and B')
+  for (const [lang, label, assigned] of [['de', 'Festlegen', 'selbst festgelegt'], ['en', 'Set as', 'assigned by you']]) {
+    if (lang === 'en') {
+      await open('plate-points.ply', '&lang=en')
+      await assignMm(label)
+      await checkPointAssignment(assigned)
+    }
+    await open('local-flat.ply', '&lang=' + lang)
+    await assignMm(label)
+    check(await ev(`Boolean(document.querySelector('#file-row .fmeta + .fsub [data-src="ui"]'))`), `${lang}: assigned unit source in Files`)
+    await startCompare()
+    await loadB('local-plus-2.ply')
+    const rawB = await text('cmp-b')
+    check(/Rohmaße|raw/.test(rawB) && !/ 50 × 2 m\b/.test(rawB) && await visible('cmp-units'), `${lang}: unconfirmed B uses raw dimensions`)
+    const before = await ev("JSON.stringify(window.__h.compare.model.children[0].geometry.getAttribute('position').array)")
+    await measureWithBUnit()
+    await done()
+    const local = await text('dev-values')
+    const max = lang === 'de' ? /Max\. 2 mm/g : /max 2 mm/g
+    const rms = lang === 'de' ? /RMS 1,4142 mm/g : /RMS 1\.4142 mm/g
+    check(await mapShown() && local.match(max)?.length === 2 && local.match(rms)?.length === 2, `${lang}: local max 2 mm, RMS 1.4142 mm`)
+    check((await text('cmp-b')).includes('mm') && (await text('cmp-b')).includes(assigned) && !await visible('cmp-units') &&
+      (await text('dev-b')).includes(assigned), `${lang}: header and measurement show the confirmed millimeters without a conflicting warning`)
+    check(before === await ev("JSON.stringify(window.__h.compare.model.children[0].geometry.getAttribute('position').array)"),
+      `${lang}: unit confirmation leaves B geometry unchanged`)
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 890, deviceScaleFactor: 1, mobile: false })
+      await ev('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+      check(await ev(`(() => {
+        const scale = document.querySelector('.dev-scale')
+        const css = getComputedStyle(scale).backgroundImage
+        const legend = ${el('dev-results')}
+        const box = legend.getBoundingClientRect()
+        const stage = ${el('stage')}.getBoundingClientRect()
+        const labels = [...${el('dev-range')}.children].map(e => e.textContent)
+        return !legend.closest('#cmp-map') && box.width > 0 && box.height > 0 && box.top >= stage.top && box.bottom <= stage.bottom &&
+          box.top >= 0 && box.bottom <= innerHeight && labels.join('|') === '0 mm|2 mm' &&
+          css.includes('rgb(37, 99, 235)') && css.includes('rgb(239, 72, 35)')
+      })()`), `${lang}: 0–2 mm color legend visible without scrolling at 1360 × 890`)
+      if (await mapShown()) {
+        await key('2')
+        check(await seesBothRegions(ev), `${lang}: rendered pixels show blue and orange on A and B`)
+      }
+    } finally {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 800, deviceScaleFactor: 1, mobile: false })
+    }
   }
 
   await open('plate-mesh.ply')

@@ -12,6 +12,7 @@ import { initStudioUi } from './shared/studio-ui.js'
 import { keyAction } from './shared/keymap.js'
 import { askConfirm, confirmOpen } from './shared/confirm-dialog.js'
 import { createBackground } from './shared/background-three.js'
+import { src } from './shared/cards.js'
 import { buildChrome } from './shared/chrome-layout.js'
 import { controlsState } from './shared/controls-core.js'
 import { migratePrefs, isNewerPrefs, bgModeOf, bgColorOf, nextBgMode, withBg, defaultState, resetPrefs } from './shared/prefs-core.js'
@@ -1235,14 +1236,21 @@ function statSource(label) {
 function updateFilesCard() {
   if (!chrome) return
   if (!(model || isSplat) || !fileInfo.type) return chrome.files.update(null)
+  const unitSrc = unitSource()
   chrome.files.update({
     name: fileInfo.name || fileInfo.type.toUpperCase(),
     nameSrc: fileInfo.name ? 'file' : 'ui',
     format: fileInfo.type.toUpperCase(),
     size: fmtMB(fileInfo.bytes),
     unit: unit.short,
-    unitSrc: unitSource()
+    unitSrc
   })
+  // The shared file card handles file and assumed units. Label the viewer's working-copy assignment here.
+  if (unitSrc === 'ui') {
+    chrome.files.card.querySelector('.fmeta + .fsub')?.replaceChildren(
+      `${t('ch_f_unit')} `, src('ui', unit.short), ` (${t('unit_assigned')})`
+    )
+  }
 }
 function unitSource() {
   return unit.assigned ? 'ui' : unit.assumed ? 'assumed' : unit.short ? 'file' : 'assumed'
@@ -2846,22 +2854,27 @@ $('b-gate-cancel').onclick = () => {
 }
 
 // ---------- A/B comparison (stage 1: two views side by side, B in memory only) ----------
-// B is never written to the session store (the kept copy stays A's alone), and nothing of B is scaled: a unit that differs is only marked.
+// B stays in memory. Confirming its unit sets display metadata and the distance conversion, without scaling the scene geometry.
 function cmpStatus(text = '', kind = 'loading') {
   showLoadNotice($('cmp-status'), text, kind)
 }
-const cmpSizeText = (size, u) => `${fmtLen(size[0])} × ${fmtLen(size[1])} × ${fmtLen(size[2])} ${u}`
+function cmpSizeText(size, u) {
+  const values = size.map(fmtLen).join(' × ')
+  if (u.assumed) return t('cmp_raw_size', { size: values })
+  const measured = `${values} ${u.short}`
+  return u.assigned ? `${measured} (${t('unit_assigned')})` : measured
+}
 function updateCompareHeads() {
   const b = cmpView.info()
   const aHas = !!model
   const a = aHas ? { name: currentName || t('cmp_unnamed'), type: fileInfo.type, size: [fileSize.x, fileSize.y, fileSize.z], unit } : null
-  $('cmp-a').textContent = a ? t('cmp_head', { side: 'A', name: a.name, type: String(a.type).toUpperCase(), size: cmpSizeText(a.size, a.unit.short) }) : t('cmp_a_empty')
-  $('cmp-b').textContent = b ? t('cmp_head', { side: 'B', name: b.name || t('cmp_unnamed'), type: String(b.type).toUpperCase(), size: cmpSizeText(b.size, b.unit.short) }) : t('cmp_b_empty')
+  $('cmp-a').textContent = a ? t('cmp_head', { side: 'A', name: a.name, type: String(a.type).toUpperCase(), size: cmpSizeText(a.size, a.unit) }) : t('cmp_a_empty')
+  $('cmp-b').textContent = b ? t('cmp_head', { side: 'B', name: b.name || t('cmp_unnamed'), type: String(b.type).toUpperCase(), size: cmpSizeText(b.size, b.unit) }) : t('cmp_b_empty')
   const u = aHas && b ? unitCompare(unit, b.unit) : null
   const note = $('cmp-units')
   note.hidden = !u || !(u.differ || u.assumed)
-  note.textContent = u ? (u.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : u.assumed ? t('cmp_units_assumed', { u: u.a }) : '') : ''
-  for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && u.differ)
+  note.textContent = u?.assumed ? t('cmp_units_assumed') : u?.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : ''
+  for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && !u.assumed && u.differ)
   $('cmp-close-b').hidden = !b
   $('cmp-btools').hidden = !b
   if (!b && cmpView.overlay) setOverlay(false)
@@ -3191,6 +3204,10 @@ deviation = initDeviation({
   getA: () => model ? { model, unit, up: state.up, size: [fileSize.x, fileSize.y, fileSize.z], exploded: explodeFactor > 0 } : null,
   getB: () => cmpView.hasModel ? { ...cmpView.info(), model: cmpView.model } : null,
   leaveOverlay: () => setOverlay(false),
+  confirmBUnit: (short) => {
+    cmpView.assignUnit(short)
+    updateCompareHeads()
+  },
   render: () => {
     deviation?.clip(state.clip.axis ? [clipPlane3] : null)
     requestRender()
@@ -3458,7 +3475,9 @@ const toolsAdapter = {
   }
 }
 toolsUi = initToolsUi({
-  t,
+  // The shared tools always format a triangle row. For point clouds with zero triangles on both sides, leave it empty.
+  t: (key, vars) => key === 'tl_res_tris' && vars.a === fmt(0) && vars.b === fmt(0) &&
+    parts.length > 0 && parts.every((p) => p.kind === 'points') ? '' : t(key, vars),
   locale,
   A: toolsAdapter,
   hasModel: () => !!model,

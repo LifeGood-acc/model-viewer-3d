@@ -65,7 +65,16 @@ body { --orca-ring: var(--on-text); }
 }
 #stage.cmp-on #point-controls { top: var(--cmp-cube-top, 72px); }
 #point-controls [type="range"] { width: min(105px, 22vw); }
-#cmp-map { align-self: flex-end; width: min(420px, 100%); }
+#cmp-map, #dev-results { align-self: flex-end; width: min(420px, 100%); }
+#dev-results {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  pointer-events: auto;
+}
+#tl-result > div:empty { display: none; }
 .dev-scale { height: 8px; margin-top: 6px; border-radius: 2px; }
 #dev-range { justify-content: space-between; }
 .dev-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

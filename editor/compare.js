@@ -38,7 +38,7 @@ export function compareNumbers(a, b, uc) {
   }
   if (!(a?.pointsOnly && b?.pointsOnly)) add('tris', 'count', a?.tris, b?.tris)
   add('parts', 'count', a && a.parts, b && b.parts)
-  const lengths = !!uc && !uc.differ && uc.a !== '' && uc.b !== ''
+  const lengths = !!uc && !uc.assumed && !uc.differ && uc.a !== '' && uc.b !== ''
   if (lengths) {
     ;['x', 'y', 'z'].forEach((k, i) => add('size_' + k, 'length', a && a.size && a.size[i], b && b.size && b.size[i]))
     add('volume', 'volume', a && a.volume, b && b.volume)
@@ -370,6 +370,9 @@ export function createCompareView(deps) {
     },
     info() {
       return model ? { ...meta, size: [fileSize.x, fileSize.y, fileSize.z], box } : null
+    },
+    assignUnit(short) {
+      if (meta) meta = { ...meta, unit: { short, assigned: true } }
     },
     open() {
       ensure()

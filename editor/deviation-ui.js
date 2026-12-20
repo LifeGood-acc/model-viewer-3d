@@ -2,7 +2,7 @@ import { UNIT_METERS } from './shared/tools-scene.js'
 import { MAX_FACES, MAX_VERTICES, ZERO_MM } from './deviation.js'
 import { deviationGeometry, deviationMarkers, MAP_HIGH, MAP_LOW } from './deviation-scene.js'
 
-export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmtLen }) {
+export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUnit, render, fmtLen }) {
   const $ = (id) => document.getElementById(id)
   const map = $('cmp-map')
   const run = $('dev-run')
@@ -12,7 +12,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmt
   const align = $('dev-align')
   const status = $('dev-status')
   const results = $('dev-results')
-  const scale = map.querySelector('.dev-scale')
+  const scale = results.querySelector('.dev-scale')
   const num = new Intl.NumberFormat(locale, { maximumSignificantDigits: 5 })
   let lastB = null
   let worker = null
@@ -21,6 +21,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmt
   unitB.append(...Object.keys(UNIT_METERS).map((u) => new Option(u, u)))
   $('dev-method').textContent = t('dev_scope', { tol: num.format(ZERO_MM) })
   const known = (u) => !u.assumed && Object.hasOwn(UNIT_METERS, u.short) ? u.short : ''
+  const fileUnit = (u) => u.assigned ? '' : known(u)
 
   function reset(message = '') {
     worker?.terminate()
@@ -48,17 +49,19 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmt
     map.hidden = !a || !b
     if (b?.model !== lastB) {
       lastB = b?.model
-      unitB.value = ''
+      unitB.value = b?.unit.assigned ? known(b.unit) : ''
       upB.value = b?.up || 'y'
       reset()
     }
     if (!a || !b) return
     const unitA = known(a.unit)
-    const bFileUnit = known(b.unit)
+    const bFileUnit = fileUnit(b.unit)
     $('dev-b-unit-row').hidden = !!bFileUnit
     const text = (side, size, u, up) => t(u ? 'dev_side' : 'dev_side_unknown', { side, size: size.map(fmtLen).join(' × '), unit: u, up: up === '-y' ? '−Y' : '+' + up.toUpperCase() })
     $('dev-a').textContent = text('A', a.size, unitA, a.up)
-    $('dev-b').textContent = text('B', b.size, bFileUnit || unitB.value, upB.value)
+    const confirmedB = known(b.unit)
+    const bText = text('B', b.size, confirmedB, upB.value)
+    $('dev-b').textContent = b.unit.assigned ? `${bText} (${t('unit_assigned')})` : bText
   }
 
   for (const control of [unitB, upB, align]) control.onchange = () => { reset(); refresh() }
@@ -76,7 +79,8 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmt
     if (!a || !b) return
     reset()
     const ua = known(a.unit)
-    const ub = known(b.unit) || unitB.value
+    const fromB = fileUnit(b.unit)
+    const ub = fromB || unitB.value
     if (!ua || !ub) {
       status.textContent = t('dev_unit')
       if (ua) unitB.focus()
@@ -92,6 +96,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, render, fmt
       const gb = deviationGeometry(b.model)
       if (ga.kind !== gb.kind) return error('kind')
       leaveOverlay()
+      if (!fromB && ub !== known(b.unit)) confirmBUnit(ub)
       const mode = align.value
       const w = new Worker(new URL('./deviation-worker.js', import.meta.url), { type: 'module' })
       worker = w
