@@ -38,7 +38,7 @@ import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
-import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
+import { compareNumbers, createCompareView, createPoseLink, createViewportProjection, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
 import { initDeviation } from './deviation-ui.js'
 import { analyzeMesh } from './shared/mesh-tools.js'
 import { readPackage } from './threemf.js'
@@ -126,6 +126,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
 renderer.localClippingEnabled = true // the section plane clips per material
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000)
+const projection = createViewportProjection(camera)
 camera.up.set(0, 1, 0)
 scene.add(camera)
 let studioUiRef = null // the studio ui, once it exists (the background asks it for the look's own)
@@ -201,6 +202,7 @@ function viewFrame() {
   chrome.view.frame({ matrix: camera.matrixWorld.elements, distance: camera.position.distanceTo(controls.target), fov: camera.fov, viewH, fit: fitDistance(diag / 2, camera.fov, camera.aspect), grid: { on: !!gridObj && state.grid, step: gridStep } })
 }
 controls.addEventListener('change', () => {
+  projection.remember()
   requestRender()
   cmpLink.fromA()
 })
@@ -222,8 +224,7 @@ function resize() {
   viewH = h
   const wa = cmpView.active && !cmpView.overlay ? Math.max(1, Math.floor(w / 2)) : w // side by side: A takes the left half, B the rest (overlay: A's view is the only one)
   renderer.setSize(wa, h, false)
-  camera.aspect = wa / h
-  camera.updateProjectionMatrix()
+  projection.resize(wa / h)
   if (cmpView.active && !cmpView.overlay) cmpView.resize(w - wa, h)
   placeCompareCube()
   requestRender()
@@ -2178,6 +2179,8 @@ function applyPreset(name) {
   // side by side the view fits A and B together (the same camera for both), else A alone
   const both = cmpView.active && cmpView.hasModel ? unionFit([boundsBox, cmpView.box]) : null
   if (both && !cmpView.overlay) resize() // use the current dock size even before its observer runs
+  projection.reset(!!both)
+  cmpView.resetProjection(!!both)
   const c = both ? new THREE.Vector3(...both.center) : center
   const d = fitDistance(both ? both.radius : diag / 2, camera.fov, camera.aspect) * presetScale(name)
   camera.position.copy(c).addScaledVector(new THREE.Vector3(...presetDirection(name)), d)
@@ -2977,14 +2980,15 @@ function compareDepth() {
   controls.minDistance = near * 2
   cmpView.setDepth(Math.max(near, 1e-6), far)
 }
-// A's own range again, when the comparison ends (as buildHelpers sets it)
+// A's own range again, allowing for the camera distance carried over from a larger B.
 function restoreDepthA() {
   if (!model) return
-  camera.near = Math.max(diag / 4000, 1e-6)
-  camera.far = diag * 40
+  camera.near = Math.min(camera.near, Math.max(diag / 4000, 1e-6))
+  camera.far = Math.max(diag * 40, camera.position.distanceTo(center) + diag)
   camera.updateProjectionMatrix()
-  controls.maxDistance = camera.far * 0.8
-  controls.minDistance = diag / 2000
+  const distance = camera.position.distanceTo(controls.target)
+  controls.maxDistance = Math.max(camera.far * 0.8, distance)
+  controls.minDistance = Math.min(diag / 2000, distance)
 }
 function compareAfterA(refit) {
   if (cmpView.hasModel) cmpView.place(boundsBox) // (in the overlay: by the overlay's own rule)

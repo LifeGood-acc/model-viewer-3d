@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import * as THREE from '../editor/vendor/three.module.js'
-import { copyPose, createCompareView, createPoseLink, placeBeside, planCompare, samePose, unionFit, unitCompare } from '../editor/compare.js'
+import { copyPose, createCompareView, createPoseLink, createViewportProjection, placeBeside, planCompare, samePose, unionFit, unitCompare } from '../editor/compare.js'
 import { GATE_BYTES, HARD_MAX_BYTES, niceStep, STRINGS } from '../editor/lib.js'
 import { KEEP_MAX_BYTES } from '../editor/shared/session-store.js'
 
@@ -116,6 +116,44 @@ test('linked cameras follow each other without echo; unlinked ones stay apart; f
   assert.equal(link.force(), true, 'a view preset is for both views')
   assert.equal(b.camera.position.x, 100)
   assert.equal(copyPose(a, b), false)
+})
+
+test('resizing keeps the chosen frustum, camera pose and zoom, without accumulating lens changes', () => {
+  const camera = new THREE.PerspectiveCamera(50, 0.8, 0.1, 200)
+  camera.position.set(1, 2, 10)
+  camera.lookAt(0, 0, 0)
+  camera.zoom = 1.2
+  camera.updateMatrixWorld(true)
+  const projection = createViewportProjection(camera)
+  projection.reset(true)
+
+  const position = camera.position.clone()
+  const quaternion = camera.quaternion.clone()
+  const edge = new THREE.Vector3(0.95, 0.95, 0).unproject(camera)
+  const visible = (point) => point.clone().project(camera).toArray().every((n) => Math.abs(n) < 1)
+  for (const aspect of [0.4, 0.3, 0.6, 1.5, 0.8]) {
+    projection.resize(aspect)
+    assert.ok(visible(edge), `previously visible point at aspect ${aspect}`)
+    assert.ok(camera.position.equals(position))
+    assert.ok(camera.quaternion.equals(quaternion))
+    assert.equal(camera.zoom, 1.2)
+  }
+  assert.equal(camera.fov, 50)
+
+  // A deliberate view change at the narrower size makes its current projection the reference.
+  projection.resize(0.4)
+  camera.position.z -= 2
+  camera.updateMatrixWorld(true)
+  projection.remember()
+  const closerEdge = new THREE.Vector3(0.95, 0.95, 0).unproject(camera)
+  const newFov = camera.fov
+  projection.resize(0.25)
+  assert.ok(visible(closerEdge))
+  projection.resize(0.4)
+  assert.equal(camera.fov, newFov)
+  projection.reset(false)
+  projection.resize(0.3)
+  assert.equal(camera.fov, 50, 'an explicit new single-view fit restores the ordinary lens')
 })
 
 // ---------- the second view and its resources ----------

@@ -92,6 +92,34 @@ export function createPoseLink(a, b, isLinked) {
   }
 }
 
+/** Preserve the last chosen view through layout changes by keeping both of its opening angles.
+ * The lens only widens when needed. The orbit position, target and zoom stay with the user,
+ * and returning to the reference aspect restores its original projection. */
+export function createViewportProjection(camera) {
+  const defaultFov = camera.fov
+  let reference = null
+  const current = () => ({ fov: camera.fov, aspect: camera.aspect })
+  return {
+    reset(preserve) {
+      camera.fov = defaultFov
+      camera.updateProjectionMatrix()
+      reference = preserve ? current() : null
+    },
+    remember() {
+      if (reference) reference = current()
+    },
+    resize(aspect) {
+      if (reference) {
+        const stretch = reference.aspect / aspect
+        camera.fov = stretch <= 1 ? reference.fov :
+          Math.atan(Math.tan(reference.fov * Math.PI / 360) * stretch) * 360 / Math.PI
+      }
+      camera.aspect = aspect
+      camera.updateProjectionMatrix()
+    }
+  }
+}
+
 /** Where B stands so that it can be compared with A without changing a size: the same floor and the same middle (x, z) as A. Only a move.
  *  Boxes are { min: {x,y,z}, max: {x,y,z} }. Without A, B stands on y = 0 around the origin. */
 export function placeBeside(aBox, bBox) {
@@ -181,6 +209,7 @@ export function createCompareView(deps) {
   let renderer = null
   let scene = null
   let camera = null
+  let projection = null
   let controls = null
   let placement = null
   let modelRoot = null
@@ -214,6 +243,7 @@ export function createCompareView(deps) {
     renderer.localClippingEnabled = true
     scene = new THREE.Scene()
     camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000)
+    projection = createViewportProjection(camera)
     camera.up.set(0, 1, 0)
     scene.add(camera)
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 1.6))
@@ -231,6 +261,7 @@ export function createCompareView(deps) {
     controls.zoomToCursor = true
     controls.enableDamping = false
     controls.addEventListener('change', () => {
+      projection.remember()
       api.requestRender()
       if (deps.onChange) deps.onChange()
     })
@@ -523,11 +554,13 @@ export function createCompareView(deps) {
       controls.maxDistance = far * 0.8
       controls.minDistance = near * 2
     },
+    resetProjection(preserve) {
+      projection?.reset(preserve)
+    },
     resize(w, h) {
       if (!renderer) return
       renderer.setSize(Math.max(1, w), Math.max(1, h), false)
-      camera.aspect = Math.max(1, w) / Math.max(1, h)
-      camera.updateProjectionMatrix()
+      projection.resize(Math.max(1, w) / Math.max(1, h))
       api.requestRender()
     },
     /** Gives back B's file only (geometry, materials, textures); the view stays open and empty. */
@@ -575,7 +608,7 @@ export function createCompareView(deps) {
       scene.clear()
       renderer.dispose()
       if (typeof renderer.forceContextLoss === 'function') renderer.forceContextLoss()
-      renderer = scene = camera = controls = placement = modelRoot = helpers = null
+      renderer = scene = camera = projection = controls = placement = modelRoot = helpers = null
       canvas.hidden = true
     }
   }
