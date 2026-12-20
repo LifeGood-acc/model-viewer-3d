@@ -8,6 +8,9 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runDeviationCases } from './e2e-deviation-cases.mjs'
+
+const deviation = process.argv.includes('--deviation')
 
 // The newest Playwright Chromium on this machine (Playwright's browser folders only), or null. It only looks, it never installs.
 function findPlaywrightChromium() {
@@ -47,14 +50,14 @@ const plugin = join(here, '..')
 const dir = mkdtempSync(join(tmpdir(), 'studio-e2e-'))
 const samples = join(dir, 'samples')
 execFileSync('mkdir', ['-p', samples])
-execFileSync('python3', [join(here, 'make_samples.py'), '--out', samples], { stdio: 'ignore' })
+execFileSync('python3', ['-B', join(here, deviation ? 'make_deviation_samples.py' : 'make_samples.py'), '--out', samples], { stdio: 'ignore' })
 const modelFile = join(samples, 'parts.glb') // A: a GLB (meters)
 const fileB = join(samples, 'bracket.stl') // B: an STL (its unit is not stated, so it differs from A's)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const rnd = Math.floor(Math.random() * 80)
 const port = 9000 + rnd
 const chromePort = 9500 + rnd
-const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
+const server = spawn('python3', [join(here, 'harness_server.py'), String(port), '--sample-dir', samples], { stdio: 'ignore' })
 const chrome = spawn(browser.exe, [
   ...(browser.shell ? ['--headless'] : ['--headless=new']), `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
@@ -83,8 +86,8 @@ async function waitFor(expr, ms = 60000, what = expr) {
   }
   throw new Error(`timeout waiting for ${what}`)
 }
-const open = async (file, extra = '') => {
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/h/index.html?file=${encodeURIComponent(file)}&lang=en${extra}` })
+const open = async (file, extra = '&lang=en') => {
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/h/index.html?file=${encodeURIComponent(file)}${extra}` })
   await sleep(300)
   await waitFor(`document.documentElement.dataset.state === 'ok'`, 90000, `${file} to load`)
 }
@@ -100,20 +103,7 @@ const bShown = (ms = 60000) => waitFor(`window.__h.compare.hasModel`, ms, 'B to 
 const poses = () => ev(`(() => { const h = window.__h, c = h.compare; return { a: h.camera.position.toArray(), b: c.camera ? c.camera.position.toArray() : null } })()`)
 const near = (u, v) => u && v && u.every((x, i) => Math.abs(x - v[i]) < 1e-6)
 
-try {
-  let tries = 0
-  let targets
-  while (tries++ < 50) {
-    targets = await fetch(`http://127.0.0.1:${chromePort}/json`).then((r) => r.json()).catch(() => null)
-    if (targets) break
-    await sleep(200)
-  }
-  ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') console.error('PAGE ERROR', d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); if (d.id && pend.has(d.id)) { pend.get(d.id)({ result: d.result, error: d.error }); pend.delete(d.id) } }
-  await new Promise((r) => (ws.onopen = r))
-  await send('Page.enable')
-  await send('Runtime.enable')
-  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
+async function testOverlay() {
   await open(modelFile)
   await sleep(400)
 
@@ -321,8 +311,34 @@ try {
   check(sceneKids === sceneKids0, `end in the overlay: A's scene has the same number of children as a fresh load (${sceneKids} / ${sceneKids0})`)
   const wEnd = await ev(`document.getElementById('gl').clientWidth`)
   check(Math.abs(wEnd - stageW) <= 1, `end: A has the whole stage (${wEnd})`)
+}
 
-
+try {
+  let tries = 0
+  let targets
+  while (tries++ < 50) {
+    targets = await fetch(`http://127.0.0.1:${chromePort}/json`).then((r) => r.json()).catch(() => null)
+    if (targets) break
+    await sleep(200)
+  }
+  ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') console.error('PAGE ERROR', d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); if (d.id && pend.has(d.id)) { pend.get(d.id)({ result: d.result, error: d.error }); pend.delete(d.id) } }
+  await new Promise((r) => (ws.onopen = r))
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
+  if (deviation) {
+    const chooseFile = (id, name) => ev(`(async () => {
+      const r = await fetch('/file?p=' + encodeURIComponent(${JSON.stringify(name)}))
+      if (!r.ok) throw new Error('test sample unavailable')
+      const dt = new DataTransfer()
+      dt.items.add(new File([await r.arrayBuffer()], ${JSON.stringify(name)}))
+      const input = document.getElementById(${JSON.stringify(id)})
+      input.files = dt.files
+      input.dispatchEvent(new Event('change'))
+    })()`)
+    await runDeviationCases({ ev, open, press, check, waitFor, chooseFile, send })
+  } else await testOverlay()
   console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`)
 } catch (e) {
   console.error('ERROR', e.message)

@@ -52,3 +52,20 @@ body { --orca-ring: var(--on-text); }
 .cmp-nums th:first-child, .cmp-nums td:first-child { text-align: left; }
 .cmp-nums-note { margin: 4px 0 0; color: var(--muted); }
 #b-compare { padding-inline: var(--gap-2); } /* a plain text button on the toolbar: a little narrower than the others, so the bar keeps its words and the extras of a wide bar (e2e-layout at 900 and 1300 px) */
+
+#point-controls {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 110px);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+#stage.cmp-on #point-controls { top: var(--cmp-cube-top, 72px); }
+#point-controls [type="range"] { width: min(105px, 22vw); }
+#cmp-map { align-self: flex-end; width: min(420px, 100%); }
+.dev-scale { height: 8px; margin-top: 6px; border-radius: 2px; }
+#dev-range { justify-content: space-between; }
+.dev-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

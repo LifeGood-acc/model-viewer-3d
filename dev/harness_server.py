@@ -7,7 +7,7 @@
 `orca.document` is a stand-in that hands the file over as bytes, the way Orca does for contentKind "bytes".
 Binds to 127.0.0.1 only; nothing is fetched from the network.
 """
-import http.server, os, sys, urllib.parse
+import http.server, os, urllib.parse
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', 'editor'))
 SHIM = """<script>
@@ -92,6 +92,7 @@ SHIM = """<script>
 CSP = "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:"
 
 class H(http.server.BaseHTTPRequestHandler):
+    sample_dir = None
     def log_message(self, *a): pass
     def send(self, code, body, ctype, csp=False):
         self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
@@ -100,11 +101,16 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         if u.path == '/fuzzlist':
+            if self.sample_dir:
+                return self.send(404, b'no', 'text/plain')
             d = os.path.realpath(urllib.parse.parse_qs(u.query).get('d', [''])[0])
             names = sorted(f for f in os.listdir(d) if f.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode', '.blend')))
             return self.send(200, __import__('json').dumps([os.path.join(d, f) for f in names]).encode(), 'application/json')
         if u.path == '/file':
-            p = os.path.realpath(urllib.parse.parse_qs(u.query).get('p', [''])[0])
+            raw = urllib.parse.parse_qs(u.query).get('p', [''])[0]
+            p = os.path.realpath(os.path.join(self.sample_dir, raw) if self.sample_dir else raw)
+            if self.sample_dir and not p.startswith(self.sample_dir + os.sep):
+                return self.send(404, b'no', 'text/plain')
             if not p.lower().endswith(('.glb', '.ply', '.obj', '.stl', '.3mf', '.usdz', '.splat', '.spz', '.gltf', '.fbx', '.pcd', '.xyz', '.gcode', '.3dview', '.blend')) or not os.path.isfile(p):
                 return self.send(404, b'no', 'text/plain')
             return self.send(200, open(p, 'rb').read(), 'application/octet-stream')
@@ -121,5 +127,13 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send(404, b'no', 'text/plain')
 
 if __name__ == '__main__':
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    http.server.ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('port', nargs='?', default=8765, type=int)
+    parser.add_argument('--sample-dir', help='Serve model files only within this directory; disables fuzz listing')
+    args = parser.parse_args()
+    if args.sample_dir:
+        H.sample_dir = os.path.realpath(args.sample_dir)
+        if not os.path.isdir(H.sample_dir):
+            parser.error('--sample-dir must be a directory')
+    http.server.ThreadingHTTPServer(('127.0.0.1', args.port), H).serve_forever()

@@ -57,11 +57,37 @@
   <div id="stage">
     <canvas id="gl"></canvas>
     <canvas id="gl-b" hidden tabindex="0" role="img" data-i18n-aria="cmp_canvas_label"></canvas>
+    <div id="point-controls" hidden></div>
     <div id="cmp" class="cmp" hidden>
       <div class="cmp-heads"><div id="cmp-a" class="cmp-head"></div><div id="cmp-b" class="cmp-head"></div></div>
       <div id="cmp-units" class="cmp-units" role="status" hidden></div>
       <div id="cmp-dock" class="cmp-dock">
         <details id="cmp-nums" class="cmp-nums" hidden><summary data-i18n="cmp_nums_title">Numbers: A and B</summary><table id="cmp-nums-table"></table><p id="cmp-nums-note" class="cmp-nums-note"></p></details>
+        <details id="cmp-map" class="cmp-nums" hidden>
+          <summary data-i18n="dev_title">Deviation map</summary>
+          <p class="cmp-nums-note" id="dev-a"></p>
+          <p class="cmp-nums-note" id="dev-b"></p>
+          <label class="row" id="dev-b-unit-row"><span data-i18n="dev_b_unit">B unit</span>
+            <select id="dev-b-unit"><option value="" data-i18n="dev_choose_unit">Choose…</option></select>
+          </label>
+          <label class="row"><span data-i18n="dev_b_up">B up axis</span>
+            <select id="dev-b-up"><option value="y">+Y</option><option value="-y">−Y</option><option value="z">+Z</option></select>
+          </label>
+          <label class="row"><span data-i18n="dev_align">Alignment</span>
+            <select id="dev-align"><option value="origin" data-i18n="cmp_align_origin">Same origin</option><option value="floor" data-i18n="cmp_align_floor">Floor and middle</option></select>
+          </label>
+          <p class="cmp-nums-note" id="dev-method"></p>
+          <div class="row wrap">
+            <button id="dev-run" data-i18n="dev_run">Confirm and measure</button>
+            <button id="dev-clear" hidden data-i18n="dev_clear">Hide map</button>
+          </div>
+          <p class="cmp-nums-note" id="dev-status" role="status"></p>
+          <div id="dev-results" hidden>
+            <div class="dev-scale"></div>
+            <div class="row" id="dev-range"></div>
+            <div id="dev-values"></div>
+          </div>
+        </details>
         <div id="cmp-status" class="cmp-status" role="status" hidden></div>
         <div id="cmp-legend" class="cmp-legend" role="status" hidden></div>
         <div id="cmp-btools" class="cmp-tools cmp-btools" hidden>
@@ -82,6 +108,7 @@
         <div class="cmp-tools">
           <label><input id="cmp-link" type="checkbox" checked> <span data-i18n="cmp_link">Link cameras</span></label>
           <button id="cmp-open" data-i18n="cmp_choose_b">Choose B…</button>
+          <button id="cmp-cancel-b" hidden data-i18n="cancel">Cancel</button>
           <button id="cmp-close-b" hidden data-i18n="cmp_close_b">Close B</button>
         </div>
       </div>
@@ -221,6 +248,7 @@
       <button id="tl-convert" data-needs-model data-i18n="tl_convert" data-i18n-title="tl_convert_tip">Convert</button>
       <button id="tl-assign" data-needs-model data-i18n="tl_assign" data-i18n-title="tl_assign_tip">Set as</button>
     </div>
+    <p class="hint" id="ply-unit-confirm" role="status" hidden></p>
     <p class="hint" id="tl-unit-hint" hidden data-i18n="tl_unit_unknown"></p>
     <div class="row wrap">
       <button id="tl-center" data-needs-model data-i18n="tl_center" data-i18n-title="tl_center_tip">Center</button>

@@ -385,23 +385,24 @@ export function createCompareView(deps) {
         if (o.geometry && o.geometry.getAttribute('position') && (o.isMesh || o.isPoints || o.isLine)) meshes.push(o)
       })
       if (!meshes.length) throw new Error('no_geometry')
-      // the new file is checked before the old one is given back, so a bad file leaves B as it was
+      // Validate the candidate in file coordinates before releasing the model currently shown.
+      const fb = new THREE.Box3()
+      obj.updateMatrixWorld(true)
       for (const o of meshes) {
         if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
-        const g = o.geometry.boundingBox
+        const g = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)
         if (g.isEmpty() || ![g.min.x, g.min.y, g.min.z, g.max.x, g.max.y, g.max.z].every(Number.isFinite)) throw new Error('bad_coords')
+        fb.union(g)
       }
+      const nextSize = fb.getSize(new THREE.Vector3())
+      if (!Number.isFinite(nextSize.length())) throw new Error('bad_coords')
       api.release()
       model = obj
       meta = m
       placement.position.set(0, 0, 0)
       applyUp(m.up)
       modelRoot.add(model)
-      modelRoot.updateMatrixWorld(true)
-      const inv = modelRoot.matrixWorld.clone().invert()
-      const fb = new THREE.Box3()
-      for (const o of meshes) fb.union(o.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(o.matrixWorld)))
-      fb.getSize(fileSize)
+      fileSize.copy(nextSize)
       api.place(aBox)
       applyLook()
       return api.info()

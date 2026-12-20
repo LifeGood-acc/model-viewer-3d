@@ -37,6 +37,7 @@ import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
 import { compareNumbers, createCompareView, createPoseLink, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
+import { initDeviation } from './deviation-ui.js'
 import { analyzeMesh } from './shared/mesh-tools.js'
 import { readPackage } from './threemf.js'
 import { readBlend, BlendError } from './blend.js'
@@ -273,6 +274,7 @@ let textures = []
 let fileInfo = { bytes: 0, type: '' }
 let unit = { short: 'm', label: '' }
 let fileNotes = []
+let deviation
 let chrome = null // the toolbar and tabs (chrome-layout.js)
 let multiSelect = false // "Select several": every click adds a part (no key needed)
 let selected = -1 // the index of the main selected part (the last one chosen), -1: none
@@ -336,10 +338,12 @@ function disposeObject(root) {
 }
 
 function disposeModel() {
+  deviation?.reset()
   if (chrome) chrome.resetMulti() // "Select several" is off again for the next file
   stopAnimation()
   measure.clearAll() // the measurements belong to the file
   disposeSplat()
+  $('point-controls').hidden = true
   if (!model) return
   modelRoot.remove(model)
   model.traverse((o) => {
@@ -399,11 +403,11 @@ function standardMaterial(hasColor) {
 let isSplat = false // the file on screen is a Gaussian splat file (the compressed copy keeps only its colored points)
 // A decoded splat file travels with its decoded object as obj.userData.splat: { bytes, type } for a PLY (the splat renderer reads it itself)
 // or { mesh } for .splat/.spz (already read). finishLoad takes it; whoever drops the object disposes it (disposeObject).
-function decodePly(buf) {
+function decodePly(buf, meta) {
   const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096)))
   const loader = new PLYLoader()
   const shortfall = plyAsciiShortfall(buf)
-  if (shortfall) fileNotes.push(t('ply_short', { declared: fmt(shortfall.declared), actual: fmt(shortfall.actual) })) // the file is cut off or its count lies: what is shown may be wrong
+  if (shortfall) meta.notes.push(t('ply_short', { declared: fmt(shortfall.declared), actual: fmt(shortfall.actual) })) // the file is cut off or its count lies: what is shown may be wrong
   const splat = hasSphericalHarmonicColor(head) // colors from f_dc_*
   if (splat) loader.setCustomPropertyNameMapping({ sh: ['f_dc_0', 'f_dc_1', 'f_dc_2'] })
   const geo = loader.parse(buf)
@@ -490,10 +494,10 @@ async function decodePcd(buf) {
 }
 
 // XYZ point text: read by formats.js
-function decodeXyz(buf, text) {
+function decodeXyz(buf, text, meta) {
   const r = parseXyz(text !== undefined ? text : new TextDecoder().decode(buf))
   if (!r.count) throw plain(t('xyz_none'))
-  if (r.commaLines) fileNotes.push(t('xyz_comma', { n: fmt(r.commaLines) }))
+  if (r.commaLines) meta.notes.push(t('xyz_comma', { n: fmt(r.commaLines) }))
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3))
   if (r.colors) {
@@ -514,7 +518,7 @@ function decodeXyz(buf, text) {
 // FBX through three.js' loader (loaded only for FBX files). Since r184 the loader turns a Z-up file to Y up itself, so the model is Y up
 // when it comes out of it; the unit still has to be read from the file's settings.
 // Pictures that are embedded work; pictures that the file only names (separate files) cannot be had by a plugin and are left out.
-async function decodeFbx(buf) {
+async function decodeFbx(buf, meta) {
   const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js')
   const manager = new THREE.LoadingManager()
   manager.setURLModifier((url) => (/^(blob:|data:)/.test(url) ? url : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')) // a name of a separate file: nothing to fetch
@@ -523,20 +527,20 @@ async function decodeFbx(buf) {
   const s = fbxSettings(buf)
   const name = s.unitScale ? fbxUnitName(s.unitScale) : null
   g.userData.fileUnit = name ? { short: name, label: t('unit_fbx_file', { unit: name }) } : { short: 'cm', label: t('unit_fbx_guess'), assumed: true }
-  if (s.unitScale && !name) fileNotes.push(t('fbx_unit_odd', { v: s.unitScale })) // the file names a unit scale that is none of the usual ones
+  if (s.unitScale && !name) meta.notes.push(t('fbx_unit_odd', { v: s.unitScale })) // the file names a unit scale that is none of the usual ones
   if (s.up === 'z') g.userData.fileUp = 'y' // the loader has already turned a Z-up file to Y up (turning it twice would lay it down); other files keep the person's choice
   return g
 }
 
 // G-code: the toolpath as two line parts, "Extrusion" (colored by height) and "Travel" (hidden at first)
-async function decodeGcode(buf, text, seq) {
+async function decodeGcode(buf, text, meta) {
   const src = text !== undefined ? text : new TextDecoder().decode(buf)
   const r = await parseGcode(src, {
     maxSegments: GCODE_MAX_SEGMENTS,
-    onProgress: (f) => seq === loadSeq && setMsg(t('gcode_reading', { pct: Math.floor(f * 100) })),
-    shouldCancel: () => seq !== loadSeq
+    onProgress: (f) => !meta.cancelled() && meta.progress(t('gcode_reading', { pct: Math.floor(f * 100) })),
+    shouldCancel: meta.cancelled
   })
-  if (!r || seq !== loadSeq) throw plain('') // superseded: the caller drops the result
+  if (!r || meta.cancelled()) throw plain('') // superseded: the caller drops the result
   if (!r.bounds) throw plain(t('gcode_none'))
   const g = new THREE.Group()
   const zLo = r.bounds.min[2]
@@ -572,15 +576,15 @@ async function decodeGcode(buf, text, seq) {
   const onlyTravel = !r.ext.count
   add(r.ext, t('gcode_part_extrusion'), true, false)
   add(r.travel, t('gcode_part_travel'), onlyTravel, !onlyTravel)
-  gcodeLayers = r.stats.layers
+  meta.layers = r.stats.layers
   const f = new Intl.NumberFormat(locale)
-  fileNotes.push(t('gcode_info', { layers: f.format(r.stats.layers), ext: f.format(r.stats.extrusionSegments), trv: f.format(r.stats.travelSegments), fil: `${f.format(Math.round(r.stats.filamentMm / 10) / 100)} m` }))
-  if (r.stats.truncated) fileNotes.push(t('gcode_truncated', { n: f.format(GCODE_MAX_SEGMENTS) }))
-  if (r.stats.skippedArcs) fileNotes.push(t('gcode_arcs', { n: r.stats.skippedArcs }))
+  meta.notes.push(t('gcode_info', { layers: f.format(r.stats.layers), ext: f.format(r.stats.extrusionSegments), trv: f.format(r.stats.travelSegments), fil: `${f.format(Math.round(r.stats.filamentMm / 10) / 100)} m` }))
+  if (r.stats.truncated) meta.notes.push(t('gcode_truncated', { n: f.format(GCODE_MAX_SEGMENTS) }))
+  if (r.stats.skippedArcs) meta.notes.push(t('gcode_arcs', { n: r.stats.skippedArcs }))
   return g
 }
 
-function decodeObj(buf, text) {
+function decodeObj(buf, text, meta) {
   const g = new OBJLoader().parse(text !== undefined ? text : new TextDecoder().decode(buf))
   let badFaces = 0
   g.traverse((o) => {
@@ -605,7 +609,7 @@ function decodeObj(buf, text) {
       }
     }
   })
-  if (badFaces) fileNotes.push(t('obj_bad_faces', { n: fmt(badFaces) }))
+  if (badFaces) meta.notes.push(t('obj_bad_faces', { n: fmt(badFaces) }))
   g.traverse((o) => {
     if (o.isMesh) {
       const hasColor = !!o.geometry.getAttribute('color')
@@ -628,15 +632,15 @@ function decodeStl(buf) {
 }
 
 // Turns the instances of a production-layout 3MF into three.js meshes: one geometry per unique mesh, one mesh per instance with its matrix.
-function build3mfGroup(buf) {
+function build3mfGroup(buf, meta) {
   let pkg
   try {
     pkg = readPackage(buf)
   } catch (e) {
     throw new Error(['threemf_too_large', 'threemf_cyclic', 'threemf_no_model'].includes(e.message) ? t(e.message) : e.message)
   }
-  if (pkg.missing.length) fileNotes.push(t('ext_missing', { n: pkg.missing.length }))
-  if (pkg.stats.paint.painted + pkg.stats.paint.fine > 0) fileNotes.push(t('threemf_paint', { n: fmt(pkg.stats.paint.painted), k: fmt(pkg.stats.paint.fine) }))
+  if (pkg.missing.length) meta.notes.push(t('ext_missing', { n: pkg.missing.length }))
+  if (pkg.stats.paint.painted + pkg.stats.paint.fine > 0) meta.notes.push(t('threemf_paint', { n: fmt(pkg.stats.paint.painted), k: fmt(pkg.stats.paint.fine) }))
   const group = new THREE.Group()
   const geos = new Map()
   const mats = new Map()
@@ -693,7 +697,7 @@ function build3mfGroup(buf) {
 
 // Turns a read .blend into three.js objects: one Group per Blender object (its matrix relative to the parent), one mesh per material slot.
 // Read only: nothing is written back into the file; the export makes a copy.
-function buildBlendGroup(buf) {
+function buildBlendGroup(buf, meta) {
   let res
   try {
     res = readBlend(new Uint8Array(buf))
@@ -704,14 +708,14 @@ function buildBlendGroup(buf) {
   }
   if (!res.objects.some((o) => o.parts.length)) throw plain(t('blend_no_mesh'))
   const n = res.notes
-  fileNotes.push(t('blend_readonly'))
-  if (n.modifiers) fileNotes.push(t('blend_modifiers', { n: n.modifiers }))
-  if (n.cameras + n.lights + n.other + n.animated) fileNotes.push(t('blend_ignored', { cameras: n.cameras, lights: n.lights, other: n.other }))
-  if (n.texturedMaterials) fileNotes.push(t('blend_textured', { n: n.texturedMaterials }))
-  if (n.instances) fileNotes.push(t('blend_instances', { n: n.instances }))
-  if (n.noMaterial) fileNotes.push(t('blend_no_material', { n: n.noMaterial }))
+  meta.notes.push(t('blend_readonly'))
+  if (n.modifiers) meta.notes.push(t('blend_modifiers', { n: n.modifiers }))
+  if (n.cameras + n.lights + n.other + n.animated) meta.notes.push(t('blend_ignored', { cameras: n.cameras, lights: n.lights, other: n.other }))
+  if (n.texturedMaterials) meta.notes.push(t('blend_textured', { n: n.texturedMaterials }))
+  if (n.instances) meta.notes.push(t('blend_instances', { n: n.instances }))
+  if (n.noMaterial) meta.notes.push(t('blend_no_material', { n: n.noMaterial }))
   const backdrops = res.objects.filter((o) => o.backdrop)
-  if (backdrops.length) fileNotes.push(t('blend_backdrop', { n: backdrops.length, names: backdrops.map((o) => o.name).slice(0, 4).join(', ') }))
+  if (backdrops.length) meta.notes.push(t('blend_backdrop', { n: backdrops.length, names: backdrops.map((o) => o.name).slice(0, 4).join(', ') }))
   const geos = new Map()
   const mats = new Map()
   const material = (m) => {
@@ -761,7 +765,7 @@ const plain = (message) => Object.assign(new Error(message), { plain: true })
 // GLB and .gltf: a .gltf is first packed into a GLB in memory (buffers and pictures from data: URIs or from the files dropped with it), so one
 // loader path serves both. The Draco decoder is loaded only for a file that says it needs it.
 // `nb` is what came with a dropped .gltf: { files: Map from the path below the dropped folder (or just the name) to a File, dir, used }.
-async function decodeGltf(type, buf, text, nb) {
+async function decodeGltf(type, buf, text, nb, meta) {
   let glb = buf
   if (type === 'gltf') {
     let json
@@ -785,7 +789,7 @@ async function decodeGltf(type, buf, text, nb) {
     try {
       const r = gltfToGlb(json, (uri) => have.get(uri) || null)
       glb = r.glb
-      if (r.missingImages.length) fileNotes.push(t('gltf_missing_images', { n: r.missingImages.length, list: r.missingImages.slice(0, 4).join(', ') }))
+      if (r.missingImages.length) meta.notes.push(t('gltf_missing_images', { n: r.missingImages.length, list: r.missingImages.slice(0, 4).join(', ') }))
     } catch (e) {
       if (e.message === 'gltf_missing_files') throw plain(t('gltf_missing_files', { n: e.missing.length, list: e.missing.slice(0, 4).join(', ') }))
       if (e.message === 'gltf_short_buffer') throw plain(t('gltf_short_buffer', { name: e.uri }))
@@ -808,7 +812,7 @@ async function decodeGltf(type, buf, text, nb) {
       // the Basis decoder builds functions at run time, which Orca's plugin frames forbid: the model is shown without those textures
       const r = stripBasisu(glb)
       glb = r.glb
-      if (r.dropped) fileNotes.push(t('ktx2_blocked', { n: r.dropped })) // a texture with a PNG or JPEG fallback just uses that
+      if (r.dropped) meta.notes.push(t('ktx2_blocked', { n: r.dropped })) // a texture with a PNG or JPEG fallback just uses that
     }
     return await new Promise((resolve, reject) =>
       loader.parse(
@@ -826,27 +830,25 @@ async function decodeGltf(type, buf, text, nb) {
   }
 }
 
-async function decodeBuffer(type, buf, text, nb, seq) {
-  if (type === 'glb' || type === 'gltf') return decodeGltf(type, buf, text, nb)
+async function decodeBuffer(type, buf, text, nb, meta) {
+  if (type === 'glb' || type === 'gltf') return decodeGltf(type, buf, text, nb, meta)
   if (type === 'pcd') return decodePcd(buf)
-  if (type === 'xyz') return decodeXyz(buf, text)
-  if (type === 'fbx') return decodeFbx(buf)
-  if (type === 'gcode') return decodeGcode(buf, text, seq)
-  if (type === 'ply') return decodePly(buf)
+  if (type === 'xyz') return decodeXyz(buf, text, meta)
+  if (type === 'fbx') return decodeFbx(buf, meta)
+  if (type === 'gcode') return decodeGcode(buf, text, meta)
+  if (type === 'ply') return decodePly(buf, meta)
   if (type === 'splat' || type === 'spz') return decodeSplatFile(type, buf)
-  if (type === 'obj') return decodeObj(buf, text)
+  if (type === 'obj') return decodeObj(buf, text, meta)
   if (type === 'stl') return decodeStl(buf)
   if (type === '3mf') {
     const info = inspect3mf(buf, t) // before the loader: its unit and what it cannot draw
-    unit = info.unit
-    fileNotes = info.notes
-    if (info.external) return build3mfGroup(buf) // meshes in separate model files (Bambu Studio, Orca Slicer, ...)
+    meta.unit = info.unit
+    meta.notes = info.notes
+    if (info.external) return build3mfGroup(buf, meta) // meshes in separate model files (Bambu Studio, Orca Slicer, ...)
     return new ThreeMFLoader().parse(buf)
   }
   if (type === 'blend') {
-    fileNotes = []
-    unit = unitFor(type)
-    return buildBlendGroup(buf)
+    return buildBlendGroup(buf, meta)
   }
   throw new Error(t('unsupported', { type }))
 }
@@ -854,7 +856,7 @@ async function decodeBuffer(type, buf, text, nb, seq) {
 function unitFor(type) {
   if (type === 'glb' || type === 'gltf') return { short: 'm', label: t('unit_gltf') }
   if (type === 'gcode') return { short: 'mm', label: t('unit_gcode') }
-  if (type === 'stl') return { short: t('unit_short_stl'), label: t('unit_stl') }
+  if (type === 'stl') return { short: t('unit_short_stl'), label: t('unit_stl'), assumed: true }
   return { short: 'm', label: t('unit_unknown'), assumed: true } // PLY and OBJ do not say: meters are assumed for the numbers
 }
 
@@ -921,13 +923,9 @@ function gatherMaterials() {
 // loadSource, fileInfo, unit) when the file really replaces the view, so a failed drop leaves the model on screen untouched.
 let incoming = { name: '', source: 'editor' }
 
-// A load that fails: a file opened by drop or picker keeps the current model and says why; an editor document that fails shows the error.
-function reject(text, snap) {
-  if (incoming.source !== 'editor' && model) {
-    if (snap) {
-      unit = snap.unit
-      fileNotes = snap.fileNotes
-    }
+// Keep the last successfully loaded model visible while reporting a read error.
+function reject(text) {
+  if (model) {
     console.error(`${PLUGIN_NAME}: ${text.split('\n')[0]}`)
     showStart(text, true)
     setStateAttr('ok')
@@ -940,20 +938,18 @@ function reject(text, snap) {
 let curExt = '' // the type of the file shown
 let gcodeLayers = 0 // the number of layers of the G-code file shown
 async function load(type, buf, seq, text, nb) {
-  if (bDecoding) await bDecoding // B is being decoded with the same variables (unit, notes): one file at a time
-  curExt = type
-  gcodeLayers = 0 // the layers of the file before are of no use
-  state.clip.axis = ''
-  $('sec-axis').value = ''
+  if (bDecoding) await bDecoding // limit peak memory to one active decoder
+  if (seq !== loadSeq) return
   const size = text !== undefined ? text.length : buf.byteLength // characters, which equals bytes for the ASCII that OBJ files are
   const info = { bytes: size, type, name: incoming.name }
-  const snap = { unit, fileNotes }
+  const meta = { unit: unitFor(type), notes: [], layers: 0, progress: setMsg, cancelled: () => seq !== loadSeq }
   if (type === 'usdz') {
     // the notice says what the file holds: nearly every USDZ keeps its scene as binary USD (.usdc), which no library available here reads
     const binaryUsd = zipNames(buf).some((n) => /\.usdc$/i.test(n))
     const text = t(binaryUsd ? 'usdz_usdc' : 'usdz', { size: fmtMB(size) })
-    if (incoming.source !== 'editor' && model) {
+    if (model) {
       showStart(text, false) // a notice, the model stays
+      setStateAttr('ok')
       return
     }
     fail(text, true)
@@ -962,20 +958,19 @@ async function load(type, buf, seq, text, nb) {
     setStateAttr('notice')
     return
   }
-  if (size === 0) return reject(t('empty'), snap)
+  if (size === 0) return reject(t('empty'))
   setMsg(t('loading', { type: type.toUpperCase(), size: fmtMB(size) }))
   setStateAttr('loading')
   await nextFrame()
-  fileNotes = []
-  unit = unitFor(type)
+  if (seq !== loadSeq) return
   if (type === 'glb') {
     const b = glbBudget(buf)
-    if (b && (b.textureBytes > BUDGET_TEXTURE_BYTES || b.tris > BUDGET_TRIANGLES)) fileNotes.push(t('budget_note', { tex: fmtMB(b.textureBytes), n: b.images.length, tris: fmt(b.tris) }))
+    if (b && (b.textureBytes > BUDGET_TEXTURE_BYTES || b.tris > BUDGET_TRIANGLES)) meta.notes.push(t('budget_note', { tex: fmtMB(b.textureBytes), n: b.images.length, tris: fmt(b.tris) }))
   }
   const t0 = performance.now()
   let obj
   try {
-    obj = await decodeBuffer(type, buf, text, nb, seq)
+    obj = await decodeBuffer(type, buf, text, nb, meta)
   } catch (e) {
     if (seq !== loadSeq) return // a newer version of the file arrived meanwhile
     let why = e && e.message ? String(e.message).slice(0, 300) : String(e)
@@ -984,37 +979,38 @@ async function load(type, buf, seq, text, nb) {
       if (/allocation failed|out of memory/i.test(why) || (e instanceof RangeError && /array length|buffer length/i.test(why) && size > 5e7)) why = t('why_memory')
       else if (e instanceof TypeError) why = t('why_damaged') // a raw JavaScript message says nothing to a person
     }
-    if (e && e.plain) return reject(why, snap)
+    if (e && e.plain) return reject(why)
     if (/DRACO/i.test(why)) why = t('glb_draco', { why })
-    return reject(`${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`, snap)
+    return reject(`${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`)
   }
   if (seq !== loadSeq) {
     disposeObject(obj) // a newer version arrived while this one was decoding
     return
   }
   try {
-    finishLoad(obj, type, t0, info, snap)
+    finishLoad(obj, type, t0, info, meta)
   } catch (e) {
-    if (obj.userData && obj.userData.splat && obj.userData.splat.mesh && typeof obj.userData.splat.mesh.dispose === 'function') obj.userData.splat.mesh.dispose()
+    if (obj !== model) disposeObject(obj)
     let why = e && e.message ? String(e.message).slice(0, 300) : String(e)
     console.error(`${PLUGIN_NAME}: ${type} ${why}`)
     if (/allocation failed|out of memory/i.test(why)) why = t('why_memory')
     else if (e instanceof TypeError) why = t('why_damaged')
-    fail(`${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`)
+    reject(`${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`)
   }
 }
 
-function finishLoad(obj, type, t0, info, snap) {
+function finishLoad(obj, type, t0, info, meta) {
   // Check the new file BEFORE the old model goes away.
   const probe = collectParts(obj)
   if (probe.length === 0) {
     disposeObject(obj)
-    return reject(t('no_geometry'), snap)
+    return reject(t('no_geometry'))
   }
   const bb = new THREE.Box3()
+  obj.updateMatrixWorld(true)
   for (const p of probe) {
     if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
-    bb.union(p.obj.geometry.boundingBox)
+    bb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(p.obj.matrixWorld))
     if (p.obj.isSkinnedMesh) {
       // a damaged skin (joints that point at nodes that are not there) makes three.js throw when it draws the mesh: give the mesh the
       // bounds of its geometry instead, so a broken file shows its bind pose
@@ -1027,20 +1023,29 @@ function finishLoad(obj, type, t0, info, snap) {
       }
     }
   }
-  if (bb.isEmpty() || ![bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z].every(Number.isFinite)) {
+  if (bb.isEmpty() || !Number.isFinite(bb.getSize(new THREE.Vector3()).length()) || ![bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z].every(Number.isFinite)) {
     disposeObject(obj)
-    return reject(t('bad_coords'), snap)
+    return reject(t('bad_coords'))
   }
   // A file the user opened is a new subject: fit the camera. A reload of the same editor document keeps the view.
   const prevView = firstFrame || incoming.source !== 'editor' ? null : { pos: camera.position.clone(), target: controls.target.clone() }
   disposeModel()
+  curExt = type
+  gcodeLayers = meta.layers
+  state.clip.axis = ''
+  $('sec-axis').value = ''
+  fileNotes = meta.notes
+  unit = { assumed: false, ...(obj.userData.fileUnit || meta.unit) }
   fileInfo = info
   currentName = incoming.name
   loadSource = incoming.source
   model = obj
   modelRoot.add(model)
   parts = probe
-  if (obj.userData.fileUnit) unit = obj.userData.fileUnit // FBX: from the file's own settings
+  checkInfo = null
+  isSplat = !!obj.userData.isSplat
+  explodeBase = null
+  explodeFactor = 0
   // an axis the file names beats the choice remembered for the format (files differ); a remembered choice beats the format's usual axis
   if (!state.upTouched) state.up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
   $('up').value = state.up
@@ -1075,16 +1080,13 @@ function finishLoad(obj, type, t0, info, snap) {
   updateDisplayButtons()
   $('ts-row').hidden = textures.length === 0
   $('pt-sec').hidden = !parts.some((p) => p.kind === 'points')
+  $('point-controls').hidden = $('pt-sec').hidden
   hideMsg()
-  isSplat = !!obj.userData.isSplat
   if (obj.userData.splat) {
     const sf = obj.userData.splat
     obj.userData.splat = null
     startSplat(sf) // asynchronous: the points are shown until the splats are ready
   }
-  checkInfo = null
-  explodeBase = null // a new model is not pulled apart
-  explodeFactor = 0
   $('explode').value = '0'
   syncPartOpacity()
   if (toolsUi) toolsUi.modelChanged() // a new file: the old working copy is gone
@@ -1227,7 +1229,12 @@ function updateFilesCard() {
   })
 }
 function unitSource() {
-  return unit && unit.assumed !== undefined ? (unit.assumed ? 'assumed' : 'file') : model && model.userData && model.userData.fileUnit ? 'file' : 'assumed'
+  return unit.assigned ? 'ui' : unit.assumed ? 'assumed' : unit.short ? 'file' : 'assumed'
+}
+function updatePlyUnitHint() {
+  const hint = $('ply-unit-confirm')
+  hint.hidden = !model || fileInfo.type !== 'ply' || !unit.assumed
+  if (!hint.hidden) hint.textContent = t('ply_confirm_unit', { size: [fileSize.x, fileSize.y, fileSize.z].map(fmtLen).join(' × ') })
 }
 function buildStats(ms) {
   const { tris, verts, pts } = summarizeParts(parts)
@@ -1236,6 +1243,7 @@ function buildStats(ms) {
     checks: checkRows(), textures: textures.map((tx) => ({ w: tx.image && tx.image.width, h: tx.image && tx.image.height })), ms,
   })
   const dl = $('stats')
+  updatePlyUnitHint()
   dl.replaceChildren()
   $('stats-more').replaceChildren()
   const advanced = new Set([t('s_load'), t('s_texmem'), t('s_texture'), t('s_grid'), t('s_unit')]) // load time, texture memory, the unit's name (the unit itself is set in its own row): one level down
@@ -1651,6 +1659,7 @@ canvas.addEventListener('pointerup', (e) => {
 let explodeBase = null // part object -> { matrix, auto, center } as the model was before it was pulled apart
 let explodeFactor = 0
 function setExplode(f) {
+  if (f !== explodeFactor) deviation?.reset()
   explodeFactor = f
   if (!model || !parts.length) return
   if (!explodeBase) {
@@ -1838,6 +1847,7 @@ function updateClip() {
     const pl = worldSectionPlane(m.axis, tt, [boundsBox, cmpView.hasModel ? cmpView.box : null], m.sign < 0 ? !c.flip : c.flip)
     clipPlane3.set(new THREE.Vector3(...pl.normal), pl.constant)
   }
+  deviation?.clip(c.axis && model ? [clipPlane3] : null)
   if (cmpView.active) cmpView.setClip(c.axis && model ? { normal: clipPlane3.normal.toArray(), constant: clipPlane3.constant } : null)
   syncLayerRow()
   applyMaterialFlags()
@@ -2242,6 +2252,7 @@ $('up').onchange = (e) => {
   prefs.up = { ...(prefs.up || {}), [fileInfo.type]: state.up }
   savePrefs()
   if (!model) return
+  deviation?.reset()
   applyUp()
   fitBounds()
   buildHelpers()
@@ -2249,6 +2260,7 @@ $('up').onchange = (e) => {
   updateClip()
   clearMeasure()
   buildStats(lastLoadMs)
+  if (cmpView.active) compareAfterA(false)
   invalidateExport()
 }
 $('pt').oninput = (e) => {
@@ -2498,11 +2510,11 @@ function onDocument(d) {
     // Orca gives text files (OBJ, ASCII PLY, ASCII STL) to the text editor, without the file name: tell the format by content.
     const declared = String(d.fileType || '').replace(/^\./, '').toLowerCase()
     const type = TEXT_TYPES.includes(declared) ? declared : sniffTextFormat(c.text) // the type Orca names, when it names one we read as text
-    if (['ply', 'stl', 'pcd', 'fbx'].includes(type) && (c.text.slice(0, 8192).match(/\uFFFD/g) || []).length >= 8) return fail(t('binary_as_text')) // a binary file that reached the text editor: decoding it as text has broken it, and what would be drawn is nonsense
+    if (['ply', 'stl', 'pcd', 'fbx'].includes(type) && (c.text.slice(0, 8192).match(/\uFFFD/g) || []).length >= 8) return reject(t('binary_as_text')) // a binary file that reached the text editor: decoding it as text has broken it, and what would be drawn is nonsense
     if (['obj', 'gltf', 'xyz', 'gcode'].includes(type)) load(type, null, seq, c.text)
     else load(type, new TextEncoder().encode(c.text).buffer, seq) // PLY and STL loaders take bytes
   } else {
-    fail(t('as_text'))
+    reject(t('as_text'))
   }
 }
 
@@ -2845,6 +2857,7 @@ function updateCompareHeads() {
   $('cmp-btools').title = t('cmp_section_note')
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
   updateCompareNumbers(u)
+  deviation?.refresh()
   placeCompareCube()
 }
 const CMP_ROW_TEXT = { tris: 'cmp_n_tris', parts: 'cmp_n_parts', size_x: 'cmp_n_size_x', size_y: 'cmp_n_size_y', size_z: 'cmp_n_size_z', volume: 'cmp_n_volume' }
@@ -2959,10 +2972,14 @@ function startCompare() {
 }
 // Gives B back (its geometry, materials, textures, the second renderer and its WebGL context) and takes the page back to the single view.
 function endCompare() {
+  cmp.cancel?.()
   cmp.seq++ // a B that is still being read or decoded is dropped
   if (!cmpView.active) return
+  deviation?.reset()
   if (cmpView.overlay) setOverlay(false)
   cmpView.end()
+  deviation?.refresh()
+  $('cmp-map').open = false
   $('stage').classList.remove('cmp-on')
   $('cmp').hidden = true
   cmpStatus('')
@@ -2989,36 +3006,36 @@ async function openCompareFile(fileList) {
   if (type === 'usdz') return flash(t('cmp_usdz'))
   if (bDecoding || document.documentElement.dataset.state === 'loading') return flash(t('cmp_busy')) // one file at a time
   // the same limits as for any file, applied to B alone and to A and B together (both are in memory)
+  const aModel = model
+  const priorSeq = cmp.seq
   const plan = planCompare({ aBytes: fileInfo.bytes, bBytes: file.size, limits: { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, approved: false })
   if (plan.action === 'toobig') return flash(t('too_big', { size: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
   if (plan.action === 'toobig_sum') return flash(t('cmp_too_big_sum', { a: fmtMB(fileInfo.bytes), b: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
+  if ((cmpView.info()?.bytes || 0) + plan.total > HARD_MAX_BYTES) return flash(t('cmp_replace_budget'))
   if (plan.action === 'gate') {
     const ok = await askConfirm({ title: t('cmp_gate_title'), text: t('cmp_gate_text', { size: fmtMB(plan.total) }), confirmLabel: t('load_anyway'), cancelLabel: t('cancel') })
-    if (!ok || !model || !cmpView.active) return
+    if (!ok || model !== aModel || cmp.seq !== priorSeq || !cmpView.active || bDecoding) return
   }
   const seq = ++cmp.seq
   let done
   bDecoding = new Promise((r) => (done = r))
-  const saved = { unit, fileNotes, gcodeLayers }
+  const meta = { unit: unitFor(type), notes: [], layers: 0, progress: cmpStatus, cancelled: () => seq !== cmp.seq }
+  const reading = { cancel: null }
+  cmp.cancel = () => {
+    cmp.seq++
+    reading.cancel?.()
+    cmpStatus('')
+    $('cmp-cancel-b').hidden = true
+  }
+  $('cmp-cancel-b').hidden = false
+  $('cmp-open').disabled = true
   try {
     cmpStatus(t('loading', { type: type.toUpperCase(), size: fmtMB(file.size) }))
     await nextFrame()
-    const buf = await readFile(file, (f) => seq === cmp.seq && cmpStatus(t('loading', { type: type.toUpperCase(), size: `${fmtMB(file.size)} ${Math.floor(f * 100)} %` })), { cancel: null }, () => seq !== cmp.seq)
-    if (seq !== cmp.seq) return // A was closed or B was replaced meanwhile
-    cmpView.release() // the file B before goes first: it is not in memory while the new one is decoded
-    updateCompareHeads()
-    fileNotes = []
-    unit = unitFor(type)
-    let obj
-    let bUnit
-    try {
-      obj = await decodeBuffer(type, buf, undefined, { files: new Map(), dir: '', used: 0 }, loadSeq)
-      bUnit = obj.userData.fileUnit || unit
-    } finally {
-      unit = saved.unit
-      fileNotes = saved.fileNotes
-      gcodeLayers = saved.gcodeLayers
-    }
+    const buf = await readFile(file, (f) => seq === cmp.seq && cmpStatus(t('loading', { type: type.toUpperCase(), size: `${fmtMB(file.size)} ${Math.floor(f * 100)} %` })), reading, () => seq !== cmp.seq)
+    if (seq !== cmp.seq) return
+    const obj = await decodeBuffer(type, buf, undefined, { files: new Map(), dir: '', used: 0 }, meta)
+    const bUnit = obj.userData.fileUnit || meta.unit
     if (seq !== cmp.seq || !cmpView.active || !model) return disposeObject(obj)
     const sm = obj.userData && obj.userData.splat
     if (sm) {
@@ -3049,23 +3066,33 @@ async function openCompareFile(fileList) {
   } catch (e) {
     if (seq !== cmp.seq) return
     const why = compareErrorText(e, type, file.size)
-    cmpStatus('')
+    cmpStatus(why)
     updateCompareHeads()
-    if (why) flash(why)
   } finally {
+    $('cmp-open').disabled = false
+    if (document.activeElement === $('cmp-cancel-b')) $('cmp-open').focus({ preventScroll: true })
+    $('cmp-cancel-b').hidden = true
+    cmp.cancel = null
     bDecoding = null
     done()
   }
 }
 $('b-compare').onclick = () => (cmpView.active ? endCompare() : startCompare())
 $('cmp-open').onclick = () => $('file-input-b').click()
+$('cmp-cancel-b').onclick = () => {
+  cmp.cancel?.()
+  $('cmp-link').focus({ preventScroll: true })
+}
 $('cmp-close-b').onclick = () => {
+  cmp.cancel?.()
   cmp.seq++
   if (cmpView.overlay) setOverlay(false)
   cmpView.release()
   cmpStatus('')
   updateCompareHeads()
   if (state.clip.axis) updateClip()
+  const focus = $('cmp-open').disabled ? $('cmp-link') : $('cmp-open')
+  focus.focus({ preventScroll: true })
   requestRender()
 }
 $('cmp-link').onchange = (e) => {
@@ -3089,6 +3116,7 @@ function setOverlay(on) {
   const stage = $('stage')
   if (on) {
     if (!cmpView.hasModel || !model) return
+    deviation?.reset()
     cmp.savedShading = state.shading
     state.shading = 'solid'
     $('shading').value = 'solid'
@@ -3142,6 +3170,19 @@ new ResizeObserver(resize).observe($('stage'))
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: false, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
 initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
 $('b-measure').parentNode.appendChild($('b-compare')) // Compare is a tool: it lives in the tools group (after Export), so a new layout of the bar puts it back there and not behind More, and it takes the group's narrow gap
+$('point-controls').append($('pt-sec'))
+$('info-unit').after($('ply-unit-confirm'))
+deviation = initDeviation({
+  t, locale, fmtLen,
+  getA: () => model ? { model, unit, up: state.up, size: [fileSize.x, fileSize.y, fileSize.z], exploded: explodeFactor > 0 } : null,
+  getB: () => cmpView.hasModel ? { ...cmpView.info(), model: cmpView.model } : null,
+  leaveOverlay: () => setOverlay(false),
+  render: () => {
+    deviation?.clip(state.clip.axis ? [clipPlane3] : null)
+    requestRender()
+    cmpView.requestRender()
+  }
+})
 const shell = initShell({ getPrefs: () => prefs, savePrefs, onLayout: resize, popovers: chrome.popovers })
 chrome.hooks.fitAll = () => resetView()
 chrome.hooks.lookFrom = (dir) => lookFrom(dir)
@@ -3359,7 +3400,7 @@ const toolsAdapter = {
   getParts: () => parts,
   getUnit: () => unit,
   setUnit: (u) => {
-    unit = u
+    unit = 'assumed' in u || u.assigned ? u : { ...u, assigned: true }
   },
   getUp: () => state.up,
   setUp: (u) => {
@@ -3385,6 +3426,7 @@ const toolsAdapter = {
   disposeTexture,
   afterChange() {
     if (!model) return
+    deviation?.reset()
     checkInfo = null // the numbers were of the model before
     fitBounds()
     buildHelpers()
@@ -3393,6 +3435,7 @@ const toolsAdapter = {
     if (measure.store.count()) flash(t('mp_dropped'))
     measure.clearAll() // the geometry was changed by a tool: the old points are not on the surface any more
     buildStats(lastLoadMs)
+    if (cmpView.active) compareAfterA(false)
     buildPartList()
     syncSelection(false) // the frame follows the parts after they moved
     if (partCard) partCard.invalidate() // the numbers were of the working copy before
@@ -3412,7 +3455,7 @@ toolsUi = initToolsUi({
   selectedPart: () => selected,
   measure: () => ({ size: [fileSize.x, fileSize.y, fileSize.z], tris: parts.reduce((a, p) => a + p.tris, 0) }),
   onCheck: (r) => {
-    checkInfo = r.total
+    checkInfo = r.results.length ? r.total : null
     buildStats(lastLoadMs)
     if (cmpView.active) updateCompareHeads() // A's volume may arrive after B is shown
   },
@@ -3431,7 +3474,7 @@ partCard = initPartCard({
   host: $('part-count') || $('parts'), // the cards stand after the count line under the tree
   chipHost: $('stage'),
   upAxis: () => (state.up === 'z' ? 'z' : 'y'), // the axis of the file that is up (-Y up counts as Y)
-  unitSrc: () => (unit && unit.assumed !== undefined ? (unit.assumed ? 'assumed' : 'file') : model && model.userData && model.userData.fileUnit ? 'file' : 'assumed'), // glTF, STL, OBJ, PLY do not state the unit: an assumption
+  unitSrc: unitSource,
   fmtLen,
   fmtVol: (v, u) => F.vol(v, u),
   fmtArea: (v, u) => F.area(v, u),
