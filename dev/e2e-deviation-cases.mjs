@@ -1,6 +1,7 @@
 // Runs in the existing Playwright Chromium CDP harness (e2e-compare2.mjs --deviation).
-export async function runDeviationCases({ ev, open, press, check, waitFor, chooseFile, send }) {
+export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, send }) {
   const el = (id) => `document.getElementById(${JSON.stringify(id)})`
+  const press = (id) => ev(`${el(id)}.click()`)
   const visible = (id) => ev(`Boolean(${el(id)}.getClientRects().length)`)
   const text = (id) => ev(`${el(id)}.textContent`)
   const wait = (exp, label = exp) => waitFor(exp, 12000, label)

@@ -337,7 +337,7 @@ try {
       input.files = dt.files
       input.dispatchEvent(new Event('change'))
     })()`)
-    await runDeviationCases({ ev, open, press, check, waitFor, chooseFile, send })
+    await runDeviationCases({ ev, open, check, waitFor, chooseFile, send })
   } else await testOverlay()
   console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`)
 } catch (e) {

@@ -1,15 +1,15 @@
-# Abweichungskarte auf dem MacBook prüfen
+# Test the deviation map
 
-Nach unabhängiger Freigabe des Commits im Plugin-Arbeitsbaum starten. Der Lauf verwendet den vorhandenen Playwright-Chromium headless und erzeugt alle Modelle in einem temporären Verzeichnis. Der Harness und Chromium beenden sich am Ende.
+Run these commands from the plugin checkout after independent approval. The browser test uses an existing headless Playwright Chromium and generates synthetic models in a temporary directory. It stops Chromium and the harness when it finishes.
 
 ```sh
-python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer Geometrietests" -- node --test test/deviation.test.mjs test/ply-faces.test.mjs test/compare.test.mjs test/compare-stage2.test.mjs test/threemf.test.mjs test/formats.test.mjs
-python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer UI-Prüfung" -- node dev/e2e-compare2.mjs --deviation
+node --test test/deviation.test.mjs test/ply-faces.test.mjs test/compare.test.mjs test/compare-stage2.test.mjs test/threemf.test.mjs test/formats.test.mjs
+node dev/e2e-compare2.mjs --deviation
 ```
 
-Der UI-Lauf prüft in DE und EN die Einheitenzuweisung per Tab, der nativen Buchstabenauswahl und Enter. Er prüft den geänderten Auswahlwert und das native Änderungsereignis. Er prüft außerdem Fehler beim Laden von A und B, die Farben der lokal geänderten Fläche und die 3MF-Maße. Die Modelle enthalten ausschließlich synthetische Geometrie.
+The browser test checks unit assignment in German and English using Tab, native typeahead, and Enter. It checks the selected value and the native change event, along with errors loading A and B, colors on a locally changed surface, and 3MF dimensions.
 
-## Lokalen Harness für weitere UI-Schritte starten
+## Start the harness for manual checks
 
 ```sh
 viewer_samples=$(mktemp -d)
@@ -17,19 +17,19 @@ python3 -B dev/make_deviation_samples.py --out "$viewer_samples"
 python3 dev/harness_server.py 8765 --sample-dir "$viewer_samples"
 ```
 
-Playwright Chromium headless mit `http://127.0.0.1:8765/h/index.html?file=plate-points.ply&lang=de` verbinden. Die URL akzeptiert auch `plate-mesh.ply` und `plate-mm.3mf`. Dateien für B über den Dateieingang `#file-input-b` aus dem erzeugten Verzeichnis setzen. Nach dem Prüfen den Harness beenden und sein temporäres Modellverzeichnis löschen.
+Connect headless Playwright Chromium to `http://127.0.0.1:8765/h/index.html?file=plate-points.ply&lang=de`. The URL also accepts `plate-mesh.ply` and `plate-mm.3mf`. Select B from the sample directory through the `#file-input-b` field. Stop the harness and remove the temporary sample directory after testing.
 
-| Fall | Erwartung |
+| Case | Expected result |
 | --- | --- |
-| `plate-points.ply` | Info zeigt Rohmaße 120 × 50 × 0. Millimeter wählen und festlegen. X zeigt 120 mm. Dateien kennzeichnet die Einheit als selbst festgelegt, und die Zuweisungsmeldung zeigt keine Dreiecke. Den Punktgrößenregler mit Tab und Pfeiltasten bedienen. Netzprüfung meldet, dass kein Netz vorhanden ist. |
-| A und B mit `plate-points.ply` | A und B in Millimetern bestätigen, für beide +Y und „Gleicher Ursprung“ verwenden. RMS und Maximum in beiden Richtungen sind 0 mm. |
-| B durch `plate-points-plus-5.ply` ersetzen | B wieder in Millimetern bestätigen. Gleicher Ursprung bei gleicher Aufwärtsachse ergibt in beiden Richtungen 5 mm. |
-| B durch `plate-mesh.ply` ersetzen | Die Abweichungskarte erklärt, dass gemischte Punkt- und Netzdaten nicht vergleichbar sind. |
-| A und B durch `invalid.ply`, `invalid-face.ply`, `invalid-duplicate-face.ply` und `invalid-conflicting-face.ply` zu ersetzen versuchen | Jede Datei erzeugt eine sichtbare Fehlermeldung. Beide bisherigen Modelle und die zugewiesene Einheit von A bleiben erhalten. Esc blendet die Meldung von A aus. |
-| Danach `valid-colored-face.ply` in B und `plate-mesh.ply` in A öffnen | B zeigt ein farbiges Dreieck mit der alternativen PLY-Feldbezeichnung `vertex_index`. A zeigt das indizierte Netz mit 12 Dreiecken. |
-| `local-flat.ply` und `local-plus-2.ply` vergleichen | A per Tab und Enter prüfen. Das Netz hat vier Dreiecke, und im A/B-Zahlenvergleich steht 4 zu 4 mit Differenz 0. B zeigt zuerst Rohmaße und eine unbestätigte Einheit. Beide Einheiten als mm bestätigen, Ursprung und +Y beibehalten. Die Kopfzeile und die Messung zeigen die bestätigte Einheit. Eine Fläche bleibt blau bei 0 mm, die andere erscheint orange bei 2 mm. Bei 1360 × 890 ist die Legende von 0 bis 2 mm ohne Scrollen neben der Karte sichtbar. RMS ist in beiden Richtungen rund 1,4142 mm. |
-| `local-flat.ply` in mm und `local-plus-2.ply` in cm | Die Zahlenansicht zeigt die Dreieckszeile und erklärt, dass Größen und Volumen dieselbe bestätigte Einheit voraussetzen. |
-| `plate-mesh.ply` als A | Die Netzprüfung findet 12 Dreiecke. |
-| `plate-mm.3mf` als A | Info zeigt 120 × 50 × 6 mm. |
+| `plate-points.ply` | Info shows raw dimensions of 120 × 50 × 0. Assign millimeters. X shows 120 mm, Files marks the unit as assigned, and the assignment message omits the triangle count. Use Tab and the arrow keys to change point size. The mesh check reports that there is no mesh. |
+| A and B both use `plate-points.ply` | Confirm millimeters and +Y for both models and select Same origin. RMS and maximum are 0 mm in both directions. |
+| Replace B with `plate-points-plus-5.ply` | Confirm millimeters for B. Same origin with the same up axis gives 5 mm in both directions. |
+| Replace B with `plate-mesh.ply` | The deviation map explains that it cannot compare point clouds with meshes. |
+| Try replacing A and B with `invalid.ply`, `invalid-face.ply`, `invalid-duplicate-face.ply`, and `invalid-conflicting-face.ply` | Each file produces a visible error. The two previous models and the unit assigned to A stay in place. Escape dismisses the error for A. |
+| Open `valid-colored-face.ply` as B and `plate-mesh.ply` as A | B shows a colored triangle using the alternate PLY face field `vertex_index`. A shows the indexed mesh with 12 triangles. |
+| Compare `local-flat.ply` and `local-plus-2.ply` | Run the mesh check on A using Tab and Enter. Both meshes have four triangles and the comparison shows a difference of 0. B initially shows raw dimensions and an unconfirmed unit. Confirm millimeters for both and keep Same origin and +Y. The headers and measurement show the confirmed unit. One surface is blue at 0 mm and the other is orange at 2 mm. At 1360 × 890 the legend from 0 to 2 mm is visible beside the map without scrolling. RMS is about 1.4142 mm in both directions. |
+| Assign mm to `local-flat.ply` and cm to `local-plus-2.ply` | The numeric comparison shows the triangle counts and explains that dimensions and volume require matching confirmed units. |
+| Open `plate-mesh.ply` as A | The mesh check finds 12 triangles. |
+| Open `plate-mm.3mf` as A | Info shows 120 × 50 × 6 mm. |
 
-Die Karte zeigt Messpunkte mit gemeinsamer Millimeterskala. Netzstichproben bestehen aus Ecken und Dreiecksmitten. Abstände bis einschließlich 0,001 mm werden als null dargestellt. Punktwolken verwenden den nächsten Punkt. Die Option „Boden und Mitte“ verschiebt B für die Messung. Damit kann ein reiner Lageversatz verschwinden.
+The map uses a shared millimeter scale. Mesh samples are vertices and triangle centers. Distances of 0.001 mm or less appear as zero. Point clouds use the nearest point. Floor and center translates B for measurement and can remove a pure position offset.
