@@ -5,18 +5,39 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const text = (id) => ev(`${el(id)}.textContent`)
   const wait = (exp, label = exp) => waitFor(exp, 12000, label)
   const idle = () => wait("document.documentElement.dataset.tools === 'idle'")
-  const keys = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39, '2': 50 }
+  const keys = { Tab: 9, Enter: 13, Escape: 27, ArrowRight: 39, '2': 50, c: 67, m: 77 }
   async function key(name) {
-    const event = { key: name, code: name === '2' ? 'Digit2' : name, windowsVirtualKeyCode: keys[name] }
-    await send('Input.dispatchKeyEvent', name === 'Enter' ? { ...event, type: 'keyDown', text: '\r', unmodifiedText: '\r' } : { ...event, type: 'rawKeyDown' })
+    const printable = /^[a-z]$/.test(name)
+    const code = printable ? 'Key' + name.toUpperCase() : name === '2' ? 'Digit2' : name
+    const event = { key: name, code, windowsVirtualKeyCode: keys[name] }
+    const text = name === 'Enter' ? '\r' : printable ? name : ''
+    await send('Input.dispatchKeyEvent', text ? { ...event, type: 'keyDown', text, unmodifiedText: text } : { ...event, type: 'rawKeyDown' })
     await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
   }
-  // Focus the native select through Tab. Set its option without relying on a headless OS popup.
-  const selectMm = (id) => ev(`(() => {
-    const select = ${el(id)}
-    select.value = 'mm'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  })()`)
+  async function selectUnitByKeyboard(id, unit) {
+    await tabTo('#' + id)
+    // Printable keys use the native select's typeahead without opening the OS popup.
+    // Repeating m cycles between m and mm when the selection starts at m or the placeholder.
+    const expected = JSON.stringify(unit)
+    const matched = `${el(id)}.value === ${expected}`
+    const before = await ev(`${el(id)}.value`)
+    await ev(`(() => {
+      const field = ${el(id)}
+      const abort = new AbortController()
+      window.__unitChoice = { changed: false, abort }
+      field.addEventListener('change', (event) => {
+        if (event.isTrusted && field.value === ${expected}) window.__unitChoice.changed = true
+      }, { signal: abort.signal })
+    })()`)
+    try {
+      await key(unit[0])
+      if (unit === 'mm' && !await ev(matched)) await key('m')
+      check(before !== unit && await ev(`${matched} && window.__unitChoice.changed`),
+        `${await ev('document.documentElement.lang')}: ${id} selects ${unit} by keyboard`)
+    } finally {
+      await ev('(() => { window.__unitChoice.abort.abort(); delete window.__unitChoice })()')
+    }
+  }
   async function tabTo(selector) {
     for (let i = 0; i < 80; i++) {
       await key('Tab')
@@ -31,8 +52,7 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
       await key('ArrowRight')
     }
     check(await ev("document.activeElement?.getAttribute('aria-controls') === 'tp-info'"), 'keyboard reaches Info tab')
-    await tabTo('#tl-unit')
-    await selectMm('tl-unit')
+    await selectUnitByKeyboard('tl-unit', 'mm')
     await tabTo('#tl-assign')
     check((await text('tl-assign')).trim() === label, `localized unit confirmation: ${label}`)
     await key('Enter')
@@ -54,12 +74,17 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
     if (!await ev(`${el('cmp-map')}.open`)) await key('Enter')
     check(await ev(`${el('cmp-map')}.open`), 'keyboard opens deviation map')
   }
-  async function measureWithBUnit() {
+  async function measureWithBUnit(unit = 'mm') {
     await openMap()
-    await tabTo('#dev-b-unit')
-    await selectMm('dev-b-unit')
+    await selectUnitByKeyboard('dev-b-unit', unit)
     await tabTo('#dev-run')
     await key('Enter')
+  }
+  async function comparisonRows() {
+    await ev(`${el('cmp-nums')}.querySelector('summary').focus()`)
+    if (!await ev(`${el('cmp-nums')}.open`)) await key('Enter')
+    return ev(`[...${el('cmp-nums-table')}.querySelectorAll('tr')].filter(row => row.getClientRects().length)
+      .map(row => [...row.cells].map(cell => cell.textContent.trim()))`)
   }
   const done = () => wait(`!${el('dev-run')}.disabled`, 'deviation worker settles')
   const mapShown = () => visible('dev-results')
@@ -177,10 +202,21 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
     await open('local-flat.ply', '&lang=' + lang)
     await assignMm(label)
     check(await ev(`Boolean(document.querySelector('#file-row .fmeta + .fsub [data-src="ui"]'))`), `${lang}: assigned unit source in Files`)
+    await tabTo('#tl-check-btn')
+    await key('Enter')
+    await idle()
+    const triangleRow = lang === 'de' ? 'Dreiecke' : 'Triangles'
+    const checkedMesh = await ev(`[...${el('tl-check')}.children].map(row => row.textContent.trim())`)
+    check(await visible('tl-check') && checkedMesh.includes(triangleRow + ': 4'),
+      `${lang}: Tab and Enter check the four-triangle PLY mesh`)
     await startCompare()
     await loadB('local-plus-2.ply')
     const rawB = await text('cmp-b')
     check(/Rohmaße|raw/.test(rawB) && !/ 50 × 2 m\b/.test(rawB) && await visible('cmp-units'), `${lang}: unconfirmed B uses raw dimensions`)
+    const meshRows = await comparisonRows()
+    check(meshRows.some(([name, a, b, delta]) => name === triangleRow && a === '4' && b === '4' && delta === '0'),
+      `${lang}: visible A/B mesh table has 4 triangles in A, 4 in B and delta 0`)
+    await key('Enter') // Close the figures before testing the map layout.
     const before = await ev("JSON.stringify(window.__h.compare.model.children[0].geometry.getAttribute('position').array)")
     await measureWithBUnit()
     await done()
@@ -213,6 +249,17 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
     } finally {
       await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 800, deviceScaleFactor: 1, mobile: false })
     }
+    await measureWithBUnit('cm')
+    await done()
+    const mixedRows = await comparisonRows()
+    const note = await text('cmp-nums-note')
+    const expectedNote = lang === 'de'
+      ? 'Für den Vergleich von Größen und Volumen brauchen beide Modelle dieselbe bestätigte Einheit.'
+      : 'Comparing dimensions and volume requires the same confirmed unit for both models.'
+    check(await visible('cmp-nums-note') && note.startsWith(expectedNote) && (await text('cmp-b')).includes(`cm (${assigned})`) &&
+      (await text('cmp-a')).includes('mm') && mixedRows.some(([name]) => name === triangleRow) &&
+      !mixedRows.some(([name]) => /^(Größe [XYZ]|Volumen|Size [XYZ]|Volume)$/.test(name)),
+      `${lang}: different manually assigned units leave counts and explain the missing dimensions and volume`)
   }
 
   await open('plate-mesh.ply')

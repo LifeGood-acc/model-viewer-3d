@@ -291,6 +291,19 @@ test('Close B gives the file back and keeps the view; ending gives everything ba
   assert.equal(log.rendererDispose, 2)
 })
 
+test('a terminal failure ends comparison and disposes A before publishing the error', () => {
+  const js = read('viewer.js')
+  const fail = js.slice(js.indexOf('function fail('), js.indexOf('// ---------- decoding ----------'))
+  assert.match(fail, /endCompare\(\)[\s\S]*disposeModel\(\)[\s\S]*setHasModel\(false\)[\s\S]*setMsg\(text, true\)/)
+})
+
+test('an A replacement error shows the failure and returns before terminal teardown when a model exists', () => {
+  const js = read('viewer.js')
+  const reject = js.slice(js.indexOf('function reject('), js.indexOf('// `text` is given for OBJ files'))
+  assert.match(reject, /if \(model\) \{[\s\S]*showStart\(text, true\)[\s\S]*setStateAttr\('ok'\)[\s\S]*return\s*}\s*fail\(text\)/)
+  assert.doesNotMatch(reject, /(?:endCompare|disposeModel)\(/)
+})
+
 test('the viewer frees B on exit and only commits a decoded candidate that is still current', () => {
   const js = read('viewer.js')
   const end = js.slice(js.indexOf('function endCompare()'), js.indexOf('function compareErrorText('))

@@ -7,7 +7,7 @@ python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer Geometri
 python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer UI-Prüfung" -- node dev/e2e-compare2.mjs --deviation
 ```
 
-Der UI-Lauf prüft in DE und EN die Einheitenzuweisung und Bestätigung per Tastatur. Er prüft außerdem Fehler beim Laden von A und B, die Farben der lokal geänderten Fläche und die 3MF-Maße. Die Modelle enthalten ausschließlich synthetische Geometrie.
+Der UI-Lauf prüft in DE und EN die Einheitenzuweisung per Tab, der nativen Buchstabenauswahl und Enter. Er prüft den geänderten Auswahlwert und das native Änderungsereignis. Er prüft außerdem Fehler beim Laden von A und B, die Farben der lokal geänderten Fläche und die 3MF-Maße. Die Modelle enthalten ausschließlich synthetische Geometrie.
 
 ## Lokalen Harness für weitere UI-Schritte starten
 
@@ -27,7 +27,8 @@ Playwright Chromium headless mit `http://127.0.0.1:8765/h/index.html?file=plate-
 | B durch `plate-mesh.ply` ersetzen | Die Abweichungskarte erklärt, dass gemischte Punkt- und Netzdaten nicht vergleichbar sind. |
 | A und B durch `invalid.ply`, `invalid-face.ply`, `invalid-duplicate-face.ply` und `invalid-conflicting-face.ply` zu ersetzen versuchen | Jede Datei erzeugt eine sichtbare Fehlermeldung. Beide bisherigen Modelle und die zugewiesene Einheit von A bleiben erhalten. Esc blendet die Meldung von A aus. |
 | Danach `valid-colored-face.ply` in B und `plate-mesh.ply` in A öffnen | B zeigt ein farbiges Dreieck mit der alternativen PLY-Feldbezeichnung `vertex_index`. A zeigt das indizierte Netz mit 12 Dreiecken. |
-| `local-flat.ply` und `local-plus-2.ply` vergleichen | B zeigt zuerst Rohmaße und eine unbestätigte Einheit. Beide Einheiten als mm bestätigen, Ursprung und +Y beibehalten. Die Kopfzeile und die Messung zeigen die bestätigte Einheit. Eine Fläche bleibt blau bei 0 mm, die andere erscheint orange bei 2 mm. Bei 1360 × 890 ist die Legende von 0 bis 2 mm ohne Scrollen neben der Karte sichtbar. RMS ist in beiden Richtungen rund 1,4142 mm. |
+| `local-flat.ply` und `local-plus-2.ply` vergleichen | A per Tab und Enter prüfen. Das Netz hat vier Dreiecke, und im A/B-Zahlenvergleich steht 4 zu 4 mit Differenz 0. B zeigt zuerst Rohmaße und eine unbestätigte Einheit. Beide Einheiten als mm bestätigen, Ursprung und +Y beibehalten. Die Kopfzeile und die Messung zeigen die bestätigte Einheit. Eine Fläche bleibt blau bei 0 mm, die andere erscheint orange bei 2 mm. Bei 1360 × 890 ist die Legende von 0 bis 2 mm ohne Scrollen neben der Karte sichtbar. RMS ist in beiden Richtungen rund 1,4142 mm. |
+| `local-flat.ply` in mm und `local-plus-2.ply` in cm | Die Zahlenansicht zeigt die Dreieckszeile und erklärt, dass Größen und Volumen dieselbe bestätigte Einheit voraussetzen. |
 | `plate-mesh.ply` als A | Die Netzprüfung findet 12 Dreiecke. |
 | `plate-mm.3mf` als A | Info zeigt 120 × 50 × 6 mm. |
 
