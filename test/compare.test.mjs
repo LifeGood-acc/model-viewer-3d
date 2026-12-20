@@ -378,6 +378,14 @@ test('numbers: a number that could not be worked out is left out, never shown as
   assert.ok(!compareNumbers({ tris: NaN }, { tris: 3 }, sameUnit).rows.length)
 })
 
+test('numbers: two point clouds have no triangle row, but mixed comparison retains it', () => {
+  const cloud = { tris: 0, pointsOnly: true, parts: 1, size: [10, 20, 0] }
+  const mesh = { ...cloud, tris: 2, pointsOnly: false }
+  assert.deepEqual(compareNumbers(cloud, cloud, sameUnit).rows.map((r) => r.key), ['parts', 'size_x', 'size_y', 'size_z'])
+  assert.equal(byKey(compareNumbers(cloud, mesh, sameUnit)).tris.delta, 2)
+  assert.equal(byKey(compareNumbers(mesh, cloud, sameUnit)).tris.delta, -2)
+})
+
 test('numbers: A with 0 gives no percent (no division by zero), equal numbers give a difference of 0', () => {
   const r = compareNumbers({ tris: 0, size: [0, 1, 1], volume: 0 }, { tris: 10, size: [5, 1, 1], volume: 3 }, sameUnit)
   const k = byKey(r)

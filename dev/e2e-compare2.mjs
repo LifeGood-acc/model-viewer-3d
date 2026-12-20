@@ -326,7 +326,7 @@ try {
   await new Promise((r) => (ws.onopen = r))
   await send('Page.enable')
   await send('Runtime.enable')
-  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setDeviceMetricsOverride', { width: deviation ? 1180 : 1200, height: 800, deviceScaleFactor: 1, mobile: false })
   if (deviation) {
     const chooseFile = (id, name) => ev(`(async () => {
       const r = await fetch('/file?p=' + encodeURIComponent(${JSON.stringify(name)}))

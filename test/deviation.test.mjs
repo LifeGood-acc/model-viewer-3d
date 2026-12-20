@@ -50,3 +50,18 @@ test('directional distances find nearby points and reject degenerate triangles',
   bad.parts[0].indices = Uint32Array.of(0, 0, 0)
   assert.throws(() => measureDeviation({ a: bad, b: plane() }), /degenerate/)
 })
+
+test('two surface regions distinguish a local 2 mm offset from an unchanged area', () => {
+  const a = plane()
+  a.parts[0].xyz = Float64Array.of(0, 0, 0, 50, 0, 0, 0, 50, 0)
+  const b = { ...a, parts: [a.parts[0]] }
+  for (const [model, z] of [[a, 0], [b, 2]]) {
+    model.parts.push({ xyz: Float64Array.of(70, 0, z, 120, 0, z, 70, 50, z), indices: Uint32Array.of(0, 1, 2) })
+  }
+  const result = measureDeviation({ a, b })
+  for (const side of [result.a, result.b]) {
+    assert.deepEqual([...side.distances], [0, 0, 0, 0, 2, 2, 2, 2])
+    assert.equal(side.max, 2)
+    assert.equal(side.rms, Math.SQRT2)
+  }
+})

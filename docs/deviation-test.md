@@ -3,11 +3,11 @@
 Nach unabhängiger Freigabe des Commits im Plugin-Arbeitsbaum starten. Der Lauf verwendet den vorhandenen Playwright-Chromium headless und erzeugt alle Modelle in einem temporären Verzeichnis. Der Harness und Chromium beenden sich am Ende.
 
 ```sh
-python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer Geometrietests" -- node --test test/deviation.test.mjs test/compare.test.mjs test/compare-stage2.test.mjs test/threemf.test.mjs test/formats.test.mjs
+python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer Geometrietests" -- node --test test/deviation.test.mjs test/ply-faces.test.mjs test/compare.test.mjs test/compare-stage2.test.mjs test/threemf.test.mjs test/formats.test.mjs
 python3 -I ~/orca/tools/testplatz.py --art mittel --zweck "Model Viewer UI-Prüfung" -- node dev/e2e-compare2.mjs --deviation
 ```
 
-Der UI-Lauf prüft die deutsche Einheitenzuweisung und Fehlerzustände sowie das englische Netz und die 3MF-Maße. Die Modelle enthalten ausschließlich synthetische Geometrie.
+Der UI-Lauf prüft in DE und EN die Einheitenzuweisung und Bestätigung per Tastatur. Er prüft außerdem Fehler beim Laden von A und B, die Farben der lokal geänderten Fläche und die 3MF-Maße. Die Modelle enthalten ausschließlich synthetische Geometrie.
 
 ## Lokalen Harness für weitere UI-Schritte starten
 
@@ -25,7 +25,8 @@ Playwright Chromium headless mit `http://127.0.0.1:8765/h/index.html?file=plate-
 | A und B mit `plate-points.ply` | A und B in Millimetern bestätigen, für beide +Y und „Gleicher Ursprung“ verwenden. RMS und Maximum in beiden Richtungen sind 0 mm. |
 | B durch `plate-points-plus-5.ply` ersetzen | B wieder in Millimetern bestätigen. Gleicher Ursprung bei gleicher Aufwärtsachse ergibt in beiden Richtungen 5 mm. |
 | B durch `plate-mesh.ply` ersetzen | Die Abweichungskarte erklärt, dass gemischte Punkt- und Netzdaten nicht vergleichbar sind. |
-| B durch `invalid.ply` ersetzen | B bleibt sichtbar und die Fehlermeldung erscheint. Dasselbe für A ausprobieren. Abbrechen und Esc prüfen. |
+| A und B durch `invalid.ply` und danach `invalid-face.ply` zu ersetzen versuchen | Die bisherigen Modelle bleiben sichtbar. Die zweite Datei hat endliche Punkte, aber eine ungültige Flächenreferenz. Abbrechen und Esc prüfen. |
+| `local-flat.ply` und `local-plus-2.ply` vergleichen | Beide Einheiten per Tab, Pfeiltasten und Enter bestätigen, Ursprung und +Y beibehalten. Eine Fläche bleibt blau bei 0 mm, die andere erscheint orange bei 2 mm. Die Legende reicht von 0 bis 2 mm, RMS ist in beiden Richtungen rund 1,4142 mm. |
 | `plate-mesh.ply` als A | Die Netzprüfung findet 12 Dreiecke. |
 | `plate-mm.3mf` als A | Info zeigt 120 × 50 × 6 mm. |
 

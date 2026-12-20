@@ -26,7 +26,7 @@ export function unitCompare(a, b) {
   return { differ: sa !== sb, assumed: !!((a && a.assumed) || (b && b.assumed)), a: sa, b: sb }
 }
 
-// The numbers of A and B side by side. `a`, `b`: { tris, parts, size: [x, y, z], volume } (a number that could not be worked out is null or missing);
+// The numbers of A and B side by side. `a`, `b`: { tris, pointsOnly?, parts, size: [x, y, z], volume } (a number that could not be worked out is null or missing);
 // `uc`: unitCompare(a.unit, b.unit). Returns { rows: [{ key, kind: 'count' | 'length' | 'volume', a, b, delta (B minus A), pct (of A, or null when A is 0) }], lengths }.
 // Sizes and volume are only compared when both files state the same unit (`lengths`); with different or unknown units only the counts are compared, nothing is
 // converted. A row whose number is missing on either side is left out, never shown as 0. The sizes are the extents as drawn (x, y, z of the view).
@@ -36,7 +36,7 @@ export function compareNumbers(a, b, uc) {
     if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
     rows.push({ key, kind, a: x, b: y, delta: y - x, pct: x !== 0 ? ((y - x) / x) * 100 : null })
   }
-  add('tris', 'count', a && a.tris, b && b.tris)
+  if (!(a?.pointsOnly && b?.pointsOnly)) add('tris', 'count', a?.tris, b?.tris)
   add('parts', 'count', a && a.parts, b && b.parts)
   const lengths = !!uc && !uc.differ && uc.a !== '' && uc.b !== ''
   if (lengths) {

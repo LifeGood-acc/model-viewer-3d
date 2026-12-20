@@ -3,50 +3,108 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
   const el = (id) => `document.getElementById(${JSON.stringify(id)})`
   const visible = (id) => ev(`Boolean(${el(id)}.getClientRects().length)`)
   const text = (id) => ev(`${el(id)}.textContent`)
-  const select = (id, value) => ev(`(() => { const e = ${el(id)}; e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   const wait = (exp, label = exp) => waitFor(exp, 12000, label)
   const idle = () => wait("document.documentElement.dataset.tools === 'idle'")
-  const loadB = async (name) => {
-    await chooseFile('file-input-b', name)
-    await wait(`window.__h.compare.info()?.name === ${JSON.stringify(name)} && ${el('cmp-status')}.hidden`)
+  const keys = { Tab: 9, Enter: 13, Escape: 27, Home: 36, ArrowRight: 39, ArrowDown: 40, '2': 50 }
+  async function key(name) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key: name, code: name === '2' ? 'Digit2' : name, windowsVirtualKeyCode: keys[name] })
+    }
   }
+  async function tabTo(selector) {
+    for (let i = 0; i < 80; i++) {
+      await key('Tab')
+      if (await ev(`document.activeElement?.matches(${JSON.stringify(selector)})`)) return
+    }
+    throw new Error(`Tab did not reach ${selector}`)
+  }
+  async function assignMm(label) {
+    await ev(`document.querySelector('#side-tabs [aria-selected="true"]').focus()`)
+    for (let i = 0; i < 5; i++) {
+      if (await ev("document.activeElement?.getAttribute('aria-controls') === 'tp-info'")) break
+      await key('ArrowRight')
+    }
+    check(await ev("document.activeElement?.getAttribute('aria-controls') === 'tp-info'"), 'keyboard reaches Info tab')
+    await tabTo('#tl-unit')
+    await key('Home')
+    await key('ArrowDown')
+    check(await ev(`${el('tl-unit')}.value === 'mm'`), 'keyboard selects millimeters for A')
+    await tabTo('#tl-assign')
+    check((await text('tl-assign')).trim() === label, `localized unit confirmation: ${label}`)
+    await key('Enter')
+    await idle()
+  }
+  async function startCompare() {
+    await ev(`${el('file-input-b')}.click = () => {}`) // controlled picker fixture, no real file dialog in headless mode
+    await press('b-compare')
+  }
+  async function loadB(name) {
+    await chooseFile('file-input-b', name)
+    await wait(`!${el('cmp-open')}.disabled`, `B load settles for ${name}`)
+    if (!await ev(`window.__h.compare.info()?.name === ${JSON.stringify(name)} && ${el('cmp-status')}.hidden`)) {
+      throw new Error(`Expected B to show ${name}: ${await text('cmp-status')}`)
+    }
+  }
+  async function openMap() {
+    await ev(`${el('cmp-map')}.querySelector('summary').focus()`)
+    if (!await ev(`${el('cmp-map')}.open`)) await key('Enter')
+    check(await ev(`${el('cmp-map')}.open`), 'keyboard opens deviation map')
+  }
+  async function measureWithBUnit() {
+    await openMap()
+    await tabTo('#dev-b-unit')
+    await key('Home')
+    await key('ArrowDown')
+    await key('ArrowDown')
+    check(await ev(`${el('dev-b-unit')}.value === 'mm'`), 'keyboard selects millimeters for B')
+    await tabTo('#dev-run')
+    await key('Enter')
+  }
+  const done = () => wait(`!${el('dev-run')}.disabled`, 'deviation worker settles')
+  const mapShown = () => visible('dev-results')
+  const aBefore = 'window.__deviationA'
+  const bBefore = 'window.__deviationB'
 
   await open('plate-points.ply', '&lang=de')
   check((await text('ply-unit-confirm')).includes('120 × 50 × 0'), 'DE PLY: unit assumption presents raw extents at assignment')
   check(await visible('point-controls'), 'PLY points: point size available in the viewport')
   await ev(`${el('pt')}.focus()`)
-  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  await key('ArrowRight')
   check(await ev('window.__h.parts[0].obj.material.size === 2.5'), 'point size works by keyboard and updates point material')
-  await select('tl-unit', 'mm')
-  await press('tl-assign')
-  await idle()
+  await assignMm('Festlegen')
   check(await ev(`${el('ply-unit-confirm')}.hidden && /120\\s*mm/.test(${el('info-dims-row')}.textContent)`), 'raw 120 remains 120 mm after assignment')
-  await press('tl-check-btn')
+  await tabTo('#tl-check-btn')
+  await key('Enter')
   await idle()
   check(/Kein Netz/.test(await text('tl-check')) && !/Dreiecke|Volumen|geschlossen/.test(await text('tl-check')), 'point cloud check is not applicable and reports no mesh values')
   check(!/Wasserdicht|Volumen/.test(await text('stats')), 'point cloud Info has no mesh values')
 
-  await ev(`${el('file-input-b')}.click = () => {}`)
-  await press('b-compare')
+  await startCompare()
   await loadB('plate-points.ply')
-  await ev(`${el('cmp-map')}.open = true`)
-  await press('dev-run')
+  check(await ev(`(() => {
+    const labels = [...${el('cmp-nums-table')}.querySelectorAll('tr td:first-child')].map(e => e.textContent.trim())
+    return labels.includes('Teile') && !labels.includes('Dreiecke')
+  })()`), 'two point clouds keep the parts row and omit the triangle row')
+  await openMap()
+  await tabTo('#dev-run')
+  await key('Enter')
   check(/Bestätige die Einheit/.test(await text('dev-status')), 'B unit needs confirmation')
-  await select('dev-b-unit', 'mm')
-  await press('dev-run')
-  await wait(`!${el('dev-results')}.hidden`)
-  check(/Max\. 0 mm/.test(await text('dev-values')), 'identical point clouds: zero')
-  check(await ev("!!window.__h.modelRoot.getObjectByName('deviation-map') && !!window.__h.compare.scene.getObjectByName('deviation-map')"), 'two colored maps are attached')
+  await measureWithBUnit()
+  await done()
+  check(await mapShown() && (await text('dev-values')).match(/Max\. 0 mm/g)?.length === 2, 'identical point clouds: zero in both directions')
   await loadB('plate-points-plus-5.ply')
-  await select('dev-b-unit', 'mm')
-  await press('dev-run')
-  await wait(`!${el('dev-results')}.hidden`)
-  check((await text('dev-values')).match(/Max\. 5 mm/g)?.length === 2, 'known 5 mm offset measured in both directions')
-  await ev(`${el('dev-clear')}.focus()`)
-  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-  check(await ev(`${el('dev-results')}.hidden && document.activeElement.id === 'dev-run'`), 'Escape clears the map and returns keyboard focus')
+  await measureWithBUnit()
+  await done()
+  check(await mapShown() && (await text('dev-values')).match(/Max\. 5 mm/g)?.length === 2, 'known 5 mm offset measured in both directions')
+  if (await mapShown()) {
+    check(await ev("document.activeElement?.id === 'dev-clear'"), 'keyboard confirmation transfers focus to the map action')
+    await key('Escape')
+    check(await ev(`${el('dev-results')}.hidden && document.activeElement.id === 'dev-run'`), 'Escape clears the map and returns keyboard focus')
+  }
   await ev(`(() => { ${el('dev-run')}.focus(); ${el('dev-run')}.click(); ${el('dev-clear')}.click() })()`)
   check(await ev(`${el('dev-results')}.hidden && document.activeElement.id === 'dev-run' && ${el('dev-status')}.textContent.includes('abgebrochen')`), 'cancel terminates measurement and restores focus')
+
+  await ev(`${aBefore} = window.__h.parts[0].obj; ${bBefore} = window.__h.compare.model`)
   await ev(`(() => {
     const dt = new DataTransfer()
     dt.items.add(new File(['invalid'], 'cancelled.ply'))
@@ -55,31 +113,103 @@ export async function runDeviationCases({ ev, open, press, check, waitFor, choos
     input.dispatchEvent(new Event('change'))
     ${el('cmp-cancel-b')}.click()
   })()`)
-  await wait(`${el('cmp-cancel-b')}.hidden && ${el('cmp-status')}.hidden && !${el('cmp-open')}.disabled`)
-  check(await ev("window.__h.compare.info().name === 'plate-points-plus-5.ply'"), 'cancelled replacement retains B')
-  await chooseFile('file-input-b', 'invalid.ply')
-  await wait(`!${el('cmp-status')}.hidden && /PLY/.test(${el('cmp-status')}.textContent) && ${el('cmp-cancel-b')}.hidden`)
-  check(await ev("window.__h.compare.info().name === 'plate-points-plus-5.ply'"), 'failed replacement retains B')
+  await wait(`!${el('cmp-open')}.disabled`, 'cancelled B replacement settles')
+  check(await ev(`window.__h.compare.model === ${bBefore} && ${el('cmp-status')}.hidden`), 'cancelled replacement retains B')
+
+  for (const name of ['invalid.ply', 'invalid-face.ply']) {
+    await chooseFile('file-input-b', name)
+    // Wait for settlement, then assert failure separately so success or an unexpected diagnostic cannot time out the rest of the cases.
+    await wait(`!${el('cmp-open')}.disabled`, `invalid B replacement settles: ${name}`)
+    check(await ev(`!${el('cmp-status')}.hidden && ${el('cmp-status')}.dataset.kind === 'error' && ${el('cmp-status')}.textContent.trim().length > 0 && window.__h.compare.model === ${bBefore}`), `B error renders and original model stays after ${name}`)
+    await chooseFile('file-input', name)
+    await wait("document.documentElement.dataset.state !== 'loading'", `invalid A replacement settles: ${name}`)
+    check(await ev(`!${el('drop-note')}.hidden && ${el('drop-note')}.classList.contains('err') && ${el('drop-note')}.textContent.trim().length > 0 && window.__h.parts[0].obj === ${aBefore} && ${el('ply-unit-confirm')}.hidden`), `A error renders and original model and assigned unit stay after ${name}`)
+    if (name === 'invalid-face.ply') {
+      check([await text('cmp-status'), await text('drop-note')].every((s) => /ungültigen Eckpunkt/.test(s)), 'finite points with invalid face references report the index error for A and B')
+    }
+    if (await visible('drop-note')) await key('Escape')
+  }
+
   await loadB('plate-mesh.ply')
-  await select('dev-b-unit', 'mm')
-  await press('dev-run')
+  await measureWithBUnit()
   check(/zwei statische Netze/.test(await text('dev-status')), 'mixed mesh/cloud explains unsupported comparison')
-  await chooseFile('file-input', 'invalid.ply')
-  await wait(`!${el('drop-note')}.hidden`)
-  check(await ev(`window.__h.parts[0].kind === 'points' && ${el('ply-unit-confirm')}.hidden`), 'failed replacement retains A and assigned unit')
+
+  await open('local-flat.ply')
+  check(/PLY has no unit/.test(await text('ply-unit-confirm')), 'EN PLY: unit assumption shown')
+  await assignMm('Set as')
+  await tabTo('#tl-check-btn')
+  await key('Enter')
+  await idle()
+  check(/Triangles: 4/i.test(await text('tl-check')), 'triangular PLY control runs mesh check')
+  await startCompare()
+  await loadB('local-plus-2.ply')
+  check(/Triangles/.test(await text('cmp-nums-table')), 'mesh comparison includes triangle counts')
+  await measureWithBUnit()
+  await done()
+  const local = await text('dev-values')
+  check(await mapShown() && local.match(/max 2 mm/g)?.length === 2 && local.match(/RMS 1\.4142 mm/g)?.length === 2, 'local 2 mm change and unchanged patch: max 2 mm, RMS 1.4142 mm')
+  check(await ev(`(() => {
+    const scale = document.querySelector('.dev-scale')
+    const css = getComputedStyle(scale).backgroundImage
+    const labels = [...${el('dev-range')}.children].map(e => e.textContent)
+    return scale.getBoundingClientRect().height > 0 && css.includes('rgb(37, 99, 235)') && css.includes('rgb(239, 72, 35)') && labels.join('|') === '0 mm|2 mm'
+  })()`), 'visible 0–2 mm legend has the blue and orange endpoints')
+  if (await mapShown()) {
+    await key('2') // Front view keeps both flat patches visible without oblique depth rounding.
+    check(await seesBothRegions(ev), 'rendered pixels show blue in the equal patch and orange in the shifted patch on A and B')
+  }
 
   await open('plate-mesh.ply')
   await press('tl-check-btn')
   await idle()
-  check(/Triangles: 12/i.test(await text('tl-check')), 'triangular PLY control runs mesh check')
+  check(/Triangles: 12/i.test(await text('tl-check')), 'closed triangular PLY control has 12 triangles')
   await open('plate-mm.3mf')
   const dims = await text('info-dims-row')
   check(/120\s*mm.*50\s*mm.*6\s*mm/s.test(dims), '3MF dimensions are 120 × 50 × 6 mm')
-  await ev(`${el('file-input-b')}.click = () => {}`)
-  await press('b-compare')
+  await startCompare()
   await loadB('plate-mm.3mf')
-  await ev(`${el('cmp-map')}.open = true`)
-  await press('dev-run')
-  await wait(`!${el('dev-results')}.hidden`)
-  check((await text('dev-values')).match(/max 0 mm/g)?.length === 2, 'identical 3MF meshes: zero with their file units')
+  await openMap()
+  await tabTo('#dev-run')
+  await key('Enter')
+  await done()
+  check(await mapShown() && (await text('dev-values')).match(/max 0 mm/g)?.length === 2, 'identical 3MF meshes: zero with their file units')
+}
+
+async function seesBothRegions(ev) {
+  return ev(`(async () => {
+    const { Vector3 } = await import('/h/vendor/three.core.js')
+    const a = window.__h
+    const b = a.compare
+    for (const view of [a, b]) {
+      const dots = view.scene.getObjectByName('deviation-map')
+      if (!dots) return false
+      view.renderer.render(view.scene, view.camera)
+      const canvas = view.renderer.domElement
+      const copy = new OffscreenCanvas(canvas.width, canvas.height)
+      const ctx = copy.getContext('2d')
+      ctx.drawImage(canvas, 0, 0)
+      const frame = ctx.getImageData(0, 0, copy.width, copy.height)
+      const pos = dots.geometry.getAttribute('position')
+      const matches = (i, rgb) => {
+        const p = new Vector3().fromBufferAttribute(pos, i).applyMatrix4(dots.matrixWorld).project(view.camera)
+        const x = Math.round((p.x + 1) * copy.width / 2)
+        const y = Math.round((1 - p.y) * copy.height / 2)
+        for (let cy = Math.max(y - 3, 0); cy <= Math.min(y + 3, copy.height - 1); cy++) {
+          for (let cx = Math.max(x - 3, 0); cx <= Math.min(x + 3, copy.width - 1); cx++) {
+            const offset = (cy * copy.width + cx) * 4
+            if (frame.data[offset + 3] > 240 && rgb.every((value, c) => Math.abs(value - frame.data[offset + c]) <= 12)) return true
+          }
+        }
+        return false
+      }
+      const found = [false, false]
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i)
+        if (x > 0 && x < 50) found[0] ||= matches(i, [37, 99, 235])
+        if (x > 70 && x < 120) found[1] ||= matches(i, [239, 72, 35])
+      }
+      if (!found.every(Boolean)) return false
+    }
+    return true
+  })()`)
 }

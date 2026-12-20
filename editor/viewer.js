@@ -3,6 +3,7 @@
 // Orca never gives an editor a file path, so the file arrives as bytes through orca.document.
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { validatePlyFaces } from './ply-faces.js'
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { initShell, installErrorGuard } from './shared/shell.js'
@@ -404,6 +405,13 @@ let isSplat = false // the file on screen is a Gaussian splat file (the compress
 // A decoded splat file travels with its decoded object as obj.userData.splat: { bytes, type } for a PLY (the splat renderer reads it itself)
 // or { mesh } for .splat/.spz (already read). finishLoad takes it; whoever drops the object disposes it (disposeObject).
 function decodePly(buf, meta) {
+  let hasFaces
+  try {
+    hasFaces = validatePlyFaces(buf)
+  } catch (e) {
+    if (e.message === 'ply_bad_face') throw plain(t('ply_bad_face'))
+    throw e
+  }
   const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096)))
   const loader = new PLYLoader()
   const shortfall = plyAsciiShortfall(buf)
@@ -434,7 +442,7 @@ function decodePly(buf, meta) {
   const g = new THREE.Group()
   g.userData.isSplat = splat
   if (isGaussianSplatHeader(head)) g.userData.splat = { bytes: buf, type: 'ply' } // a real splat file: the splat renderer gets the bytes
-  if (geo.index) {
+  if (hasFaces || geo.index) {
     if (!geo.getAttribute('normal')) geo.computeVertexNormals()
     g.add(new THREE.Mesh(geo, standardMaterial(hasColor)))
   } else {
@@ -2832,9 +2840,11 @@ $('b-gate-cancel').onclick = () => {
 
 // ---------- A/B comparison (stage 1: two views side by side, B in memory only) ----------
 // B is never written to the session store (the kept copy stays A's alone), and nothing of B is scaled: a unit that differs is only marked.
-const cmpStatus = (text) => {
-  $('cmp-status').textContent = text || ''
-  $('cmp-status').hidden = !text
+function cmpStatus(text = '', kind = 'loading') {
+  const status = $('cmp-status')
+  status.textContent = text
+  status.hidden = !text
+  status.dataset.kind = text ? kind : ''
 }
 const cmpSizeText = (size, u) => `${fmtLen(size[0])} × ${fmtLen(size[1])} × ${fmtLen(size[2])} ${u}`
 function updateCompareHeads() {
@@ -2897,8 +2907,8 @@ function updateCompareNumbers(uc) {
     box.hidden = true
     return
   }
-  const a = { tris: parts.reduce((n, p) => n + p.tris, 0), parts: parts.length, size: [fileSize.x, fileSize.y, fileSize.z], volume: checkInfo && checkInfo.watertight && checkInfo.volume != null ? checkInfo.volume : null }
-  const res = compareNumbers(a, { tris: b.tris, parts: b.parts, size: b.size, volume: b.volume }, uc)
+  const a = { tris: parts.reduce((n, p) => n + p.tris, 0), pointsOnly: parts.every((p) => p.kind === 'points'), parts: parts.length, size: [fileSize.x, fileSize.y, fileSize.z], volume: checkInfo && checkInfo.watertight && checkInfo.volume != null ? checkInfo.volume : null }
+  const res = compareNumbers(a, { tris: b.tris, pointsOnly: b.pointsOnly, parts: b.parts, size: b.size, volume: b.volume }, uc)
   const f = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
   const sign = (d) => (d > 0 ? '+' : d < 0 ? '\u2212' : '')
   const u = uc.a
@@ -3051,7 +3061,7 @@ async function openCompareFile(fileList) {
     const up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
     try {
       const bTris = summarizeParts(probe).tris
-      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: bTris, parts: probe.length, volume: measureBVolume(obj, bTris) }, boundsBox)
+      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: bTris, pointsOnly: probe.every((p) => p.kind === 'points'), parts: probe.length, volume: measureBVolume(obj, bTris) }, boundsBox)
     } catch (e) {
       disposeObject(obj)
       throw plain(t(e && e.message === 'no_geometry' ? 'no_geometry' : 'bad_coords'))
@@ -3066,7 +3076,7 @@ async function openCompareFile(fileList) {
   } catch (e) {
     if (seq !== cmp.seq) return
     const why = compareErrorText(e, type, file.size)
-    cmpStatus(why)
+    cmpStatus(why, 'error')
     updateCompareHeads()
   } finally {
     $('cmp-open').disabled = false

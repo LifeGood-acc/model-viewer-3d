@@ -23,6 +23,12 @@ def main():
     plate = box(120, 50, 6, (60, 25, 3))
     write_3mf(out / 'plate-mm.3mf', [('Plate', plate, '#9AA3AD')])
     write_ply(out / 'plate-mesh.ply', *plate)
+    # Two coplanar patches, separated enough that the nearest surface stays on the same patch.
+    patches = [(x, y, 0) for start, end in [(0, 50), (70, 120)] for x, y in [(start, 0), (end, 0), (end, 50), (start, 50)]]
+    faces = [(0, 1, 2), (0, 2, 3), (4, 5, 6), (4, 6, 7)]
+    write_ply(out / 'local-flat.ply', patches, faces)
+    write_ply(out / 'local-plus-2.ply', [(x, y, 2 if x >= 70 else z) for x, y, z in patches], faces)
+    write_ply(out / 'invalid-face.ply', patches, [(0, 1, len(patches))])
     points = [(x, y, 0) for x in range(0, 121, 10) for y in range(0, 51, 10)]
     write_ply(out / 'plate-points.ply', points)
     write_ply(out / 'plate-points-plus-5.ply', [(x, y, z + 5) for x, y, z in points])
