@@ -18,6 +18,8 @@ import { controlsState } from './shared/controls-core.js'
 import { migratePrefs, isNewerPrefs, bgModeOf, bgColorOf, nextBgMode, withBg, defaultState, resetPrefs } from './shared/prefs-core.js'
 import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
+import { createOverlapCard } from './shared/overlap-ui.js'
+import { createExplode } from './shared/explode-three.js'
 import { createPartTree } from './shared/part-tree-ui.js'
 import { createBomTable, createSmallFilter } from './shared/part-bom-ui.js'
 import { linesFromParts, sizesFromLines } from './shared/part-bom-core.js'
@@ -296,6 +298,7 @@ let selected = -1 // the index of the main selected part (the last one chosen), 
 const selObjs = new Set() // everything that is selected (meshes), kept by object so it survives a rebuild of the part list
 let selPrimary = null
 let partCard = null
+let overlapCard = null
 const selFrame = createSelectionBox(helpers, getComputedStyle(document.documentElement).getPropertyValue('--plugin').trim())
 let loadSeq = 0
 let firstFrame = true // the camera is fitted once; reloads of a changed file keep the view
@@ -358,6 +361,7 @@ function disposeObject(root) {
 }
 
 function disposeModel() {
+  overlapCard?.invalidate() // the overlaps were of the parts that go away
   deviation?.reset()
   setComparisonZoomFit(null)
   if (chrome) chrome.resetMulti() // "Select several" is off again for the next file
@@ -1075,8 +1079,7 @@ function finishLoad(obj, type, t0, info, meta) {
   parts = probe
   checkInfo = null
   isSplat = !!obj.userData.isSplat
-  explodeBase = null
-  explodeFactor = 0
+  explode.forget()
   // an axis the file names beats the choice remembered for the format (files differ); a remembered choice beats the format's usual axis
   if (!state.upTouched) state.up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
   $('up').value = state.up
@@ -1118,7 +1121,6 @@ function finishLoad(obj, type, t0, info, meta) {
     obj.userData.splat = null
     startSplat(sf) // asynchronous: the points are shown until the splats are ready
   }
-  $('explode').value = '0'
   syncPartOpacity()
   if (toolsUi) toolsUi.modelChanged() // a new file: the old working copy is gone
   if (partCard) partCard.invalidate()
@@ -1693,63 +1695,22 @@ canvas.addEventListener('pointerup', (e) => {
 })
 
 // ---------- explode, part opacity, fit, isolate ----------
-// Explode moves every part away from the middle of the model: a view only, the export always writes the parts where they belong.
-let explodeBase = null // part object -> { matrix, auto, center } as the model was before it was pulled apart
-let explodeFactor = 0
-function setExplode(f) {
-  if (f !== explodeFactor) deviation?.reset()
-  explodeFactor = f
-  if (!model || !parts.length) return
-  if (!explodeBase) {
-    if (f === 0) return
-    explodeBase = new Map()
-    modelRoot.updateMatrixWorld(true)
-    for (const p of parts) {
-      const g = p.obj.geometry
-      if (!g.boundingBox) g.computeBoundingBox()
-      explodeBase.set(p.obj, { matrix: p.obj.matrix.clone(), auto: p.obj.matrixAutoUpdate, position: p.obj.position.clone(), center: g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(p.obj.matrixWorld) })
-    }
+const explode = createExplode({
+  slider: $('explode'),
+  modelRoot,
+  getModel: () => model,
+  getParts: () => parts,
+  onBefore: (changed) => changed && deviation?.reset(),
+  onMoved: (f) => {
+    // the measurements were taken on the parts where they were: while the parts are pulled apart they are hidden, not wrong
+    if (f > 0) measure.cancelDraft()
+    measure.setSuspended(f > 0)
+    if (f > 0) overlapCard?.clearMark()
+    if (selObjs.size) refreshSelectionFrame() // the frame follows the moved parts
+    if (partCard) partCard.invalidate() // the card is drawn again; its numbers stay those of the assembly
+    requestRender()
   }
-  const mid = new THREE.Vector3()
-  for (const p of parts) mid.add(explodeBase.get(p.obj)?.center || new THREE.Vector3())
-  mid.divideScalar(Math.max(1, parts.length))
-  for (const p of parts) {
-    const b = explodeBase.get(p.obj)
-    if (!b) continue
-    const off = b.center.clone().sub(mid).multiplyScalar(f * 1.2)
-    const parent = p.obj.parent
-    parent.updateWorldMatrix(true, false)
-    const local = parent.worldToLocal(b.center.clone().add(off)).sub(parent.worldToLocal(b.center.clone()))
-    if (b.auto) p.obj.position.copy(b.position).add(local)
-    else p.obj.matrix.copy(b.matrix).premultiply(new THREE.Matrix4().makeTranslation(local.x, local.y, local.z))
-    p.obj.matrixWorldNeedsUpdate = true
-  }
-  if (f === 0) explodeBase = null
-  modelRoot.updateMatrixWorld(true)
-  // the measurements were taken on the parts where they were: while the parts are pulled apart they are hidden, not wrong
-  if (f > 0) measure.cancelDraft()
-  measure.setSuspended(f > 0)
-  if (selObjs.size) refreshSelectionFrame() // the frame follows the moved parts
-  if (partCard) partCard.invalidate() // centres and distances were of the parts before they moved
-  requestRender()
-}
-$('explode').oninput = (e) => setExplode(Number(e.target.value) / 100)
-// what is written to a file never has the parts pulled apart
-async function unexploded(fn) {
-  const f = explodeFactor
-  const m = model
-  if (f) setExplode(0)
-  try {
-    return await fn()
-  } finally {
-    if (f && model === m) setExplode(f) // not for a model that replaced this one meanwhile
-  }
-}
-function collapseExplode() {
-  if (!explodeFactor) return
-  $('explode').value = '0'
-  setExplode(0)
-}
+})
 
 // One part can be made see-through (a clone of its material), also under "Color by part" and the shadings.
 function fadeMaterial(p, m) {
@@ -2274,7 +2235,7 @@ $('b-resetprefs').onclick = () => {
     state.clip.axis = ''
     $('sec-axis').value = ''
     updateClip()
-    collapseExplode()
+    explode.collapse()
     clearMeasure()
     selectPart(-1, false)
     applyTextureLimit()
@@ -2293,7 +2254,7 @@ $('b-axes').onclick = () => toggle('axes', redrawHelpers)
 $('b-box').onclick = () => toggle('box', redrawHelpers)
 $('b-over').onclick = () => toggle('over', applyMaterialFlags)
 $('up').onchange = (e) => {
-  collapseExplode() // its base positions are in the old orientation
+  explode.collapse() // its base positions are in the old orientation
   state.up = e.target.value
   state.upTouched = true
   prefs.up = { ...(prefs.up || {}), [fileInfo.type]: state.up }
@@ -2489,7 +2450,7 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 // draws itself (window.confirm may be blocked in a sandboxed frame); the text says more when something would be lost. Escape cancels, the focus
 // starts on "Cancel". In an editor tab the file of the tab is not touched: the start page then takes another file.
 function hasUnexportedChanges() {
-  return !!((toolsUi && toolsUi.hasChanges()) || state.clip.axis || measure.count() > 0 || explodeFactor > 0)
+  return !!((toolsUi && toolsUi.hasChanges()) || state.clip.axis || measure.count() > 0 || explode.factor() > 0)
 }
 async function closeModel() {
   loadSeq++ // a file that is still being read is dropped
@@ -2497,14 +2458,13 @@ async function closeModel() {
   pendingFile = null // and a "load anyway?" question is void
   pendingList = []
   if (studioUi) studioUi.studio.spin.stop()
-  collapseExplode()
+  explode.collapse()
   disposeModel()
   checkInfo = null
   isSplat = false
   currentName = ''
   fileInfo = { bytes: 0, type: '' }
   fileNotes = []
-  explodeBase = null
   state.clip.axis = ''
   $('sec-axis').value = '' // the section goes with the model
   for (const o of [gridObj, axesObj, boxObj]) {
@@ -3230,7 +3190,7 @@ $('point-controls').append($('pt-sec'))
 $('info-unit').after($('ply-unit-confirm'))
 deviation = initDeviation({
   t, locale, fmtLen,
-  getA: () => model ? { model, unit, up: state.up, size: [fileSize.x, fileSize.y, fileSize.z], exploded: explodeFactor > 0 } : null,
+  getA: () => model ? { model, unit, up: state.up, size: [fileSize.x, fileSize.y, fileSize.z], exploded: explode.factor() > 0 } : null,
   getB: () => cmpView.hasModel ? { ...cmpView.info(), model: cmpView.model } : null,
   leaveOverlay: () => setOverlay(false),
   confirmBUnit: (short) => {
@@ -3316,8 +3276,8 @@ const exportCtx = {
   nextFrame,
   counts: exportCounts,
   exportable: (only) => parts.some((p) => (p.kind === 'mesh' || p.kind === 'points') && (!only || p.visible)),
-  buildMesh: (fmt, o) => unexploded(() => buildMeshCopy(fmt, o)),
-  buildCompressed: (o) => unexploded(() => buildCompressedCopy(o)),
+  buildMesh: (fmt, o) => explode.assembled(() => buildMeshCopy(fmt, o)),
+  buildCompressed: (o) => explode.assembled(() => buildCompressedCopy(o)),
   originalBytes: () => fileInfo.bytes,
   unitAssumed: () => !!unit.assumed,
   unitUnknown: () => !!unit.assumed || unit.short === t('unit_short_stl'), // STL and the like: the numbers carry no unit
@@ -3347,7 +3307,7 @@ studioUi = initStudioUi({
   beforeSpin: () => {
     clearMeasure()
     selectPart(-1, false)
-    collapseExplode()
+    explode.collapse()
   },
   studioCtx: {
     scene,
@@ -3455,6 +3415,8 @@ $('splat-mode').onchange = (e) => {
 const partMemory = new WeakMap()
 const toolsAdapter = {
   modelRoot,
+  homeOf: (obj) => explode.home(obj),
+  assemble: () => explode.collapse(),
   structure: true, // parts can be removed and merged: they are read from the scene again afterwards
   getModel: () => model,
   getParts: () => parts,
@@ -3499,6 +3461,7 @@ const toolsAdapter = {
     buildPartList()
     syncSelection(false) // the frame follows the parts after they moved
     if (partCard) partCard.invalidate() // the numbers were of the working copy before
+    overlapCard?.invalidate()
     invalidateExport()
     requestRender()
   }
@@ -3511,7 +3474,7 @@ toolsUi = initToolsUi({
   A: toolsAdapter,
   hasModel: () => !!model,
   beforeChange: () => {
-    collapseExplode()
+    explode.collapse()
     dropSplats() // the tools change the points, which the splats would not follow
   },
   selectedPart: () => selected,
@@ -3527,6 +3490,19 @@ toolsUi = initToolsUi({
   view: () => ({ renderer, scene, camera, canvas, helpers }),
   resize,
   nextFrame
+})
+overlapCard = createOverlapCard({
+  t,
+  fmt,
+  host: $('ov-host'),
+  A: toolsAdapter,
+  hasModel: () => !!model,
+  nameOf: (i) => parts[i]?.label || parts[i]?.name || '',
+  select: (list) => selectParts(list, true),
+  fmtVol: (v, u) => F.vol(v, u),
+  fmtLen,
+  view: () => ({ camera, controls, diag }),
+  requestRender
 })
 $('parts').title = t('tip_selection')
 partCard = initPartCard({

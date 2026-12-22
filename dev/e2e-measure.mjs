@@ -80,7 +80,7 @@ const P = `window.__p = window.__p || (async () => {
   const THREE = await import('three')
   const h = window.__h
   const ray = new THREE.Raycaster()
-  const canvas = h.renderer.domElement
+  const canvas = document.getElementById('gl') || h.renderer.domElement
   const r = () => canvas.getBoundingClientRect()
   const meshes = () => h.parts.filter((p) => p.kind === 'mesh' && p.visible).map((p) => p.obj)
   const hitAt = (x, y) => { const b = r(); ray.setFromCamera(new THREE.Vector2(((x - b.left) / b.width) * 2 - 1, -(((y - b.top) / b.height) * 2 - 1)), h.camera); return ray.intersectObjects(meshes(), false)[0] || null }

@@ -1,6 +1,6 @@
 // Shared by 3D Model Viewer and STEP Viewer 3D (canonical copy: plugins/_shared; do not edit the copies in editor/shared).
 // The work of the Tools area that is heavy: compressing a model to a smaller GLB, thinning point clouds, decimating meshes, checking
-// meshes. It runs in a worker (tools-worker.js) so the page stays usable, or on the page itself when a worker cannot be started
+// meshes, looking for parts that overlap (overlap-core.js). It runs in a worker (tools-worker.js) so the page stays usable, or on the page itself when a worker cannot be started
 // (tools-run.js). The meshopt encoder and simplifier are loaded only when a task needs them.
 import { writeGLB, triangleCount, vertexCount } from './export.js'
 import { compressGlb } from './glb-compress.js'
@@ -148,5 +148,9 @@ export async function runCore(type, payload, ctl, env) {
   if (type === 'decimate') return decimateTask(payload, ctl)
   if (type === 'analyze') return analyzeTask(payload, ctl)
   if (type === 'distance') return minDistance(payload.a, payload.b, { progress: (f) => ctl.progress(f, 'distance'), isCancelled: ctl.isCancelled })
+  if (type === 'overlaps') {
+    const { findOverlaps, loadManifold } = await import('./overlap-core.js')
+    return findOverlaps(await loadManifold(env && env.manifoldWasm), payload, { progress: (f) => ctl.progress(f, 'overlaps'), isCancelled: ctl.isCancelled })
+  }
   throw new Error(`unknown task ${type}`)
 }

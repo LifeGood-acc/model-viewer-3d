@@ -446,7 +446,7 @@ export function partMesh(A, p) {
   const pos = g.getAttribute('position')
   A.getModel().updateWorldMatrix(true, true)
   const inv = new THREE.Matrix4().copy(A.modelRoot.matrixWorld).invert()
-  const m = new THREE.Matrix4().multiplyMatrices(inv, p.obj.matrixWorld)
+  const m = new THREE.Matrix4().multiplyMatrices(inv, A.homeOf ? A.homeOf(p.obj) : p.obj.matrixWorld) // where the part belongs, also while the parts are pulled apart
   const positions = new Float32Array(pos.count * 3)
   const v = new THREE.Vector3()
   for (let i = 0; i < pos.count; i++) {

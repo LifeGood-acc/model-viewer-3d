@@ -10,16 +10,22 @@ import { MeshoptEncoder } from '../editor/vendor/meshopt/meshopt_encoder.js'
 const vendor = new URL('../editor/vendor/three.module.js', import.meta.url).href
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) { if (s === 'three') return { url: ${JSON.stringify(vendor)}, shortCircuit: true }; return next(s, c) }`))
 const THREE = await import(vendor)
-// the STEP viewer does not ship a glTF loader: the round trip tests run where there is one (the 3D Model Viewer)
+// The round trip tests use the glTF loader the plugin ships (3D Model Viewer). The STEP viewer ships none: there they use the one in node_modules (three and meshoptimizer are
+// pinned dependencies of this repo, MIT, nothing is copied into it); without `npm ci` they are skipped.
+import { existsSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+const nm = fileURLToPath(new URL('../node_modules/', import.meta.url))
 let GLTFLoader = null
 let MeshoptDecoder = null
-try {
-  ;({ GLTFLoader } = await import('../editor/vendor/addons/loaders/GLTFLoader.js'))
-  ;({ MeshoptDecoder } = await import('../editor/vendor/addons/libs/meshopt_decoder.module.js'))
-} catch {
-  // no loader here
+const own = fileURLToPath(new URL('../editor/vendor/addons/', import.meta.url))
+const from = existsSync(own + 'loaders/GLTFLoader.js') ? own : nm + 'three/examples/jsm/'
+const loaderFile = from + 'loaders/GLTFLoader.js'
+const decoderFile = from + 'libs/meshopt_decoder.module.js'
+if (existsSync(loaderFile) && existsSync(decoderFile)) {
+  ;({ GLTFLoader } = await import(pathToFileURL(loaderFile).href))
+  ;({ MeshoptDecoder } = await import(pathToFileURL(decoderFile).href))
 }
-const roundTrip = { skip: !GLTFLoader && 'needs the vendored GLTFLoader (3D Model Viewer)' }
+const roundTrip = { skip: !GLTFLoader && 'needs node_modules (npm ci): three and meshoptimizer' }
 await MeshoptEncoder.ready
 
 // a UV-less sphere with normals and colors, as writeGLB gets it from the viewers (shared vertices)

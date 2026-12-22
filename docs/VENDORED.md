@@ -59,6 +59,19 @@ Files that are compiled output (their sources are in the upstream repositories, 
 | --- | --- | --- | --- | --- |
 | `LICENSE.fflate.txt` | `LICENSE` | 1.0 KiB | license text | `0a1df3a083d0c010560aa342e87959c8c1070e6fd54545741f083f22d0c8b551` |
 
+## manifold-3d 3.5.5 (Apache-2.0)
+
+- npm: https://www.npmjs.com/package/manifold-3d/v/3.5.5
+- source: https://github.com/elalish/manifold
+- tarball integrity: `sha512-IinnMlac/DNvde+nJTqxmqeyAA9fmFVZ9Vupqgl5juXLbh0lw5KNaPIh8BEwWIORu240D5YvH0FGw9f10uW7Yg==`
+- The geometry kernel of the overlap check (*Parts* tab, *Fit*): Emscripten output as published, not minified or changed by this project; loaded only when the check is started.
+
+| File in `editor/vendor/` | Path in the package | Size | License | SHA-256 |
+| --- | --- | --- | --- | --- |
+| `manifold/manifold.js` | `manifold.js` | 80.4 KiB | Apache-2.0 (manifold-3d 3.5.5) | `ca3c8a88df63bb3083013d1eb7f700bf23216594f6e98a2566e34f55d7341ce8` |
+| `manifold/manifold.wasm` | `manifold.wasm` | 530.0 KiB | Apache-2.0 (manifold-3d 3.5.5) | `b172438703ef72dea983481a9a0328d43a9f09e224f6ab093e7bbc99f4372314` |
+| `manifold/LICENSE.manifold-apache-2.0.txt` | `LICENSE` | 11.1 KiB | license text | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+
 ## meshoptimizer 1.3.0 (MIT)
 
 - npm: https://www.npmjs.com/package/meshoptimizer/v/1.3.0

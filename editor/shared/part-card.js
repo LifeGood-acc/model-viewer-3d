@@ -74,7 +74,8 @@ export function initPartCard(ctx) {
   }
   function modelMatrix(p) {
     if (!invRoot) prepare()
-    return new THREE.Matrix4().multiplyMatrices(invRoot, p.obj.matrixWorld).elements.slice()
+    // where the part belongs: the numbers of the card do not change while the parts are pulled apart for the view
+    return new THREE.Matrix4().multiplyMatrices(invRoot, A.homeOf ? A.homeOf(p.obj) : p.obj.matrixWorld).elements.slice()
   }
   function partBox(p, m) {
     const g = p.obj.geometry

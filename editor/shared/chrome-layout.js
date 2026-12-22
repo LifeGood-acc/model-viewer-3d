@@ -462,7 +462,9 @@ export function buildChrome({ t, locale = undefined, version = '', step = false,
     // the small-parts filter and the parts table (G-S1): the viewer fills the two hosts (part-bom-ui.js)
     box.append(
       el('div', { id: 'small-host', className: 'small-host' }),
-      el('details', { id: 'bom-card', className: 'bom-card' }, el('summary', { textContent: t('ch_card_bom') }), el('p', { className: 'hint', id: 'bom-help', textContent: t(step ? 'ch_bom_help' : 'ch_bom_help_mv') }), el('div', { id: 'bom-host' }))
+      el('details', { id: 'bom-card', className: 'bom-card' }, el('summary', { textContent: t('ch_card_bom') }), el('p', { className: 'hint', id: 'bom-help', textContent: t(step ? 'ch_bom_help' : 'ch_bom_help_mv') }), el('div', { id: 'bom-host' })),
+      // do parts overlap? (overlap-ui.js fills the host)
+      el('details', { id: 'ov-card', className: 'bom-card' }, el('summary', { textContent: t('ch_card_ov') }), el('p', { className: 'hint', id: 'ov-help', textContent: t('ch_ov_help') }), el('div', { id: 'ov-host' }))
     )
     partSec.replaceWith(box) // a plain block: a details element without its summary would show a label of its own
     if (kids.explode) {

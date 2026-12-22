@@ -193,6 +193,10 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 - **Explode** pulls the parts of a scene apart (a view only: an exported copy always has the parts in place); **Selected part** makes one part see-through.
 - **Parts list**: nested scene groups are indented, and the filter (from 4 parts) searches the name, the **material name** and the **color** (`#rrggbb`).
 - **Parts table and small parts**: *Parts table* in the *Parts* tab lists the parts with group path, name, quantity and size (the longest edge of the box along the axes; marked * when the file states no unit) with a search, sorting and *Select matches*; equal parts are grouped by a guess (same groups, name, triangles, points and size). *Hide small parts* hides meshes and point clouds smaller than a share of the model's diagonal in the view only: the table and every export, also *only visible parts*, keep them.
+- **Fit** (in the *Parts* tab): *Find overlaps* checks every pair of visible parts and lists the pairs that are inside each other, the largest first, with the shared volume and about how deep it is; a click on a pair selects both parts and shows the shared body in red. The check runs in the background only when you start it and can be cancelled. It does not know what is meant (a screw in its thread is listed too), it needs closed meshes (parts it cannot check are named), and overlaps no deeper than the accuracy of a round face's mesh are listed apart as too small to tell. It measures the mesh, not the exact surface.
+
+  ![The Fit card lists one pair, tub and lid, with 84.5 mm³ of shared volume; the rim of the lid that sticks into the tub is red in the view](docs/images/fit.png)
+
 - **Details**: *Watertight*, *Volume* and *Surface area* appear a moment after a model (up to 500,000 triangles) has loaded; **Copy numbers** puts the rows on the clipboard as text (no model data).
 - **Loading**: a dropped file over 4 MB is read in pieces; the message shows how far it is and **Cancel** stops reading. Peak memory measured with 200 MB synthetic files (Chrome on Apple Silicon, whole browser): a 221 MB GLB 1.9 GB, a 218 MB point-cloud PLY 1.8 GB, load 2 to 3 s.
 - **3MF from Bambu Studio and Orca Slicer**: triangles painted with a filament (`paint_color`, painted as a whole) show in that filament's color; finer paint (a triangle split into smaller areas) is counted in a note and keeps the part's color.
@@ -268,9 +272,9 @@ companion plugin [**STEP Viewer 3D**](https://github.com/LifeGood-acc/step-viewe
 ## Privacy and safety
 
 - **One file is kept on this computer.** The last dropped file (up to 200 MiB) stays in the plugin's own IndexedDB so it can come back when the panel is shown again; nothing is sent anywhere. **Close file…** (it asks first) deletes it, and removing the plugin removes its storage.
-- **No network.** The code makes no network requests, and everything it needs is bundled in the plugin: three.js, fflate, meshoptimizer, Spark (loaded only for splat files) and the Draco decoder (only for Draco files); the list with versions is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **No network.** The code makes no network requests, and everything it needs is bundled in the plugin: three.js, fflate, meshoptimizer, Manifold (loaded only for the overlap check), Spark (loaded only for splat files) and the Draco decoder (only for Draco files); the list with versions is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
   Orca's frame policy also only allows the plugin's own files. A test (`orca plugin test`) fails if the viewer's own
-  code uses `fetch`, `XMLHttpRequest`, `WebSocket`, `eval` or mentions an external URL.
+  code (apart from loading the bundled `manifold.wasm`) uses `fetch`, `XMLHttpRequest`, `WebSocket`, `eval` or mentions an external URL.
 - **No permissions.** The plugin asks for no capabilities. Orca gives an editor only the bytes of the file it opens, never a
   path or the file system.
 - **The original is never written.** The viewer only offers copies, and only through Orca's Save dialog after a click (`files.saveAs`, no permission needed).
@@ -329,7 +333,7 @@ three.js view. `editor/vendor/` is third-party code, see [THIRD_PARTY_NOTICES.md
 
 ## License
 
-MIT, see [LICENSE](LICENSE). **Bundled libraries are not all MIT:** three.js, fflate, meshoptimizer and Spark are MIT, the Draco decoder is **Apache-2.0**; the exact versions and licenses (the Draco decoder is version 1.5.6; the Rust crates inside Spark's WebAssembly are all permissive, listed with their licenses; the notices say what was and was not checked) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE). **Bundled libraries are not all MIT:** three.js, fflate, meshoptimizer and Spark are MIT, the Draco decoder and Manifold are **Apache-2.0**; the exact versions and licenses (the Draco decoder is version 1.5.6; the Rust crates inside Spark's WebAssembly are all permissive, listed with their licenses; the notices say what was and was not checked) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Support
 

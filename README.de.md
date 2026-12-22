@@ -137,6 +137,10 @@ Gemessen mit synthetischen Testdateien (`dev/make_big.mjs`, `dev/measure-compres
 - *Auseinander* zieht Teile der Szene auseinander (nur Ansicht; exportierte Kopien haben die Teile immer an ihrer Position). *Gewähltes Teil* macht ein Teil durchsichtig.
 - **Teileliste**: verschachtelte Szenengruppen sind eingerückt. Der Filter (ab vier Teilen) sucht in Namen, **Materialnamen** und **Farbe** (`#rrggbb`).
 - **Stückliste und kleine Teile**: *Stückliste* im Tab *Teile* listet Gruppenpfad, Name, Menge und Größe (längste Kante der achsenparallelen Box; bei fehlender Einheit mit `*` markiert), mit Suche, Sortierung und *Treffer wählen*. Gleiche Teile werden näherungsweise gruppiert (gleiche Gruppen, Name, Dreiecke, Punkte und Größe). *Kleine Teile ausblenden* verbirgt Netze und Punktwolken unterhalb eines Anteils der Modell-Diagonale nur in der Ansicht: Tabelle und alle Exporte, auch *Nur sichtbare Teile*, behalten sie.
+- **Passung** (im Tab *Teile*): *Überschneidungen suchen* prüft jedes Paar sichtbarer Teile und listet die Paare auf, die ineinanderstecken, die größten zuerst, mit gemeinsamem Volumen und ungefährer Tiefe; ein Klick auf ein Paar wählt beide Teile aus und zeigt den gemeinsamen Körper rot. Die Prüfung läuft nur auf Wunsch, im Hintergrund, und lässt sich abbrechen. Sie weiß nicht, was gewollt ist (eine Schraube im Gewinde steht auch in der Liste), sie braucht geschlossene Netze (nicht prüfbare Teile werden genannt), und Überschneidungen, die nicht tiefer sind als die Netzgenauigkeit einer runden Fläche, stehen getrennt als zu klein für eine Aussage. Gemessen wird das Netz, nicht die exakte Fläche.
+
+  ![Die Karte Passung nennt ein Paar, Wanne und Deckel, mit 84,5 mm³ gemeinsamem Volumen; der Rand des Deckels, der in der Wanne steckt, ist in der Ansicht rot](docs/images/fit.png)
+
 - **Details**: *Wasserdicht*, *Volumen* und *Oberfläche* erscheinen kurz nach dem Laden eines Modells (bis 500.000 Dreiecke); *Kennzahlen kopieren* legt die Zeilen als Text in die Zwischenablage (keine Modelldaten).
 - **Laden**: Eine abgelegte Datei über 4 MB wird in Stücken gelesen; die Meldung zeigt den Fortschritt und **Abbrechen** stoppt das Lesen. Gemessene Speicherspitzen mit synthetischen 200-MB-Dateien (Chrome auf Apple Silicon, ganzer Browser): GLB mit 221 MB 1,9 GB, Punktwolken-PLY mit 218 MB 1,8 GB, Ladezeit 2–3 s.
 - **3MF aus Bambu Studio und Orca Slicer**: Mit einem Filament bemalte Dreiecke (`paint_color`, als Ganzes bemalt) erscheinen in dessen Farbe; feinere Bemalung (ein Dreieck in kleinere Bereiche unterteilt) wird in einem Hinweis gezählt und behält die Teilfarbe.
@@ -208,7 +212,7 @@ In Orca **Einstellungen → Plugins** öffnen, **3D Model Viewer** finden, Zugri
 ## Datenschutz und Sicherheit
 
 - **Eine Datei bleibt auf diesem Computer.** Die letzte abgelegte Datei (bis 200 MiB) bleibt in der plugin-eigenen IndexedDB, damit sie bei erneut angezeigtem Panel zurückkehren kann; nichts wird irgendwohin gesendet. *Datei schließen…* (fragt vorher) löscht sie, Entfernen des Plugins entfernt dessen Speicher.
-- **Kein Netzwerk.** Der Code macht keine Netzwerkanfragen, alles Nötige ist im Plugin enthalten: three.js, fflate, meshoptimizer, Spark (nur für Splat-Dateien geladen) und Draco-Decoder (nur für Draco-Dateien); Liste mit Versionen in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Auch Orcas Frame-Regel erlaubt nur plugin-eigene Dateien. Ein Test (`orca plugin test`) scheitert, wenn Viewer-eigener Code `fetch`, `XMLHttpRequest`, `WebSocket`, `eval` nutzt oder eine externe URL nennt.
+- **Kein Netzwerk.** Der Code macht keine Netzwerkanfragen, alles Nötige ist im Plugin enthalten: three.js, fflate, meshoptimizer, Manifold (nur für die Überschneidungsprüfung geladen), Spark (nur für Splat-Dateien geladen) und Draco-Decoder (nur für Draco-Dateien); Liste mit Versionen in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Auch Orcas Frame-Regel erlaubt nur plugin-eigene Dateien. Ein Test (`orca plugin test`) scheitert, wenn Viewer-eigener Code (außer für die mitgelieferte Datei `manifold.wasm`) `fetch`, `XMLHttpRequest`, `WebSocket`, `eval` nutzt oder eine externe URL nennt.
 - **Keine Berechtigungen.** Das Plugin fordert keine Fähigkeiten an. Orca gibt dem Editor nur die Bytes der geöffneten Datei, nie einen Pfad oder das Dateisystem.
 - **Das Original wird nie beschrieben.** Der Viewer bietet nur Kopien an, und nur über Orcas Speicherdialog nach einem Klick (`files.saveAs`, keine Berechtigung erforderlich).
 - Modelle sind nicht vertrauenswürdige Eingaben: defekte, leere, abgeschnittene Dateien oder Dateien mit nicht endlichen Werten zeigen eine Meldung statt einer leeren oder abgestürzten Ansicht.
@@ -259,7 +263,7 @@ node dev/fuzz.mjs 40 1                       # Fuzz-Test (benötigt Google Chrom
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE). **Mitgelieferte Bibliotheken sind nicht alle MIT:** three.js, fflate, meshoptimizer und Spark sind MIT, der Draco-Decoder **Apache-2.0**. Die genauen Versionen und Lizenzen (Draco-Decoder in Version 1.5.6; alle Rust-Crates in Sparks WebAssembly haben freizügige Lizenzen und sind mit ihren Lizenzen aufgelistet; die Hinweise nennen den geprüften und ungeprüften Umfang) stehen in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, siehe [LICENSE](LICENSE). **Mitgelieferte Bibliotheken sind nicht alle MIT:** three.js, fflate, meshoptimizer und Spark sind MIT, der Draco-Decoder und Manifold **Apache-2.0**. Die genauen Versionen und Lizenzen (Draco-Decoder in Version 1.5.6; alle Rust-Crates in Sparks WebAssembly haben freizügige Lizenzen und sind mit ihren Lizenzen aufgelistet; die Hinweise nennen den geprüften und ungeprüften Umfang) stehen in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Support
 
