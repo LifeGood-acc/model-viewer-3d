@@ -119,7 +119,8 @@ a note under the headers says so; the numbers are then not comparable as they st
 - **Memory**: B is held in memory only and never kept for the next start (A is kept as before). The size limits are the same as for one file;
   A and B together are checked against them (more than 1.5 GB in all is refused, more than 150 MB in all asks first).
 - **Releasing**: *Close B*, a second *Compare*, *Close* (the file) and closing the page give B's geometry, textures, helpers and its own
-  renderer back; *Replace B…* releases the old B before the new file is decoded.
+  renderer back. *Replace B…* keeps the old B until the new file has been read, decoded and checked for drawable geometry with valid
+  coordinates, and only then releases it; if the new file cannot be opened, the old B stays and the reason is shown.
 - **Stage 2 (section, B's look, overlay)**:
   - *Section*: the Section row of the panel cuts A **and** B with one plane in world coordinates (A's axes turned by its *Up is* choice; B stands in the same
     world, its own *Up is* only turns B). While B is shown, the slider covers the box around both models, so a larger B can be cut through; without B it is A's
