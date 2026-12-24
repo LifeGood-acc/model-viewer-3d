@@ -401,7 +401,7 @@ try {
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/h/index.html?nodoc=1&lang=en` })
   await sleep(300)
   await waitFor(`document.documentElement.dataset.state === 'start'`, 20000, 'the start page')
-  check((await ev(`document.querySelectorAll('#drop-explain li').length`)) === 10, 'the start page explains the formats')
+  check((await ev(`document.querySelectorAll('#drop-explain li').length`)) === 11, 'the start page explains the formats')
   for (const [key, parts] of [['table', 8], ['torus', 1], ['cloud', 1]]) {
     await ev(`document.querySelector('#drop button[data-example="${key}"]').click()`)
     await waitFor(`document.documentElement.dataset.state === 'ok'`, 20000, `example ${key}`)

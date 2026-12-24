@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // End-to-end test of the A/B comparison (stage 1) in headless Chrome through the plugin's harness: B is added with a second file, the two views
 // sit side by side, the cameras are linked (and can be parted), a unit that differs is marked, nothing is scaled, B is released on Close B and on
-// Close, and the single view is as before once the comparison ends.   node dev/e2e-compare.mjs  (needs Playwright's Chromium; not part of `npm test`)
+// Close, a replacement that cannot be read leaves the old B, and the single view is as before once the comparison ends.   node dev/e2e-compare.mjs  (needs Playwright's Chromium; not part of `npm test`)
 // Only Playwright's own Chromium is started (own temporary profile, own debugging port). Never Google Chrome, never a running Chrome session, no
 // other browser, and nothing is installed: when Playwright's Chromium is not there the script says so and ends with status 1.
 import { spawn, execFileSync } from 'node:child_process'
@@ -141,11 +141,11 @@ try {
   const heads = await ev(`({ a: document.getElementById('cmp-a').textContent, b: document.getElementById('cmp-b').textContent, units: document.getElementById('cmp-units').hidden ? '' : document.getElementById('cmp-units').textContent })`)
   check(/^A · /.test(heads.a) && /GLB/.test(heads.a), `the head of A names the file and its type (${heads.a})`)
   check(/^B · bracket\.stl · STL · /.test(heads.b), `the head of B names the file and its type (${heads.b})`)
-  check(/nothing is scaled/.test(heads.units) || /not state/.test(heads.units), `units that differ or are guessed are marked (${heads.units})`)
+  check(/At least one unit is unconfirmed/.test(heads.units) && /Confirm the units to compare sizes or measure distances/.test(heads.units), `units that differ or are guessed are marked (${heads.units})`)
   const nums = await ev(`(() => { const d = document.getElementById('cmp-nums'); d.open = true; return { hidden: d.hidden, rows: [...document.querySelectorAll('#cmp-nums-table tr')].map((tr) => [...tr.children].map((c) => c.textContent)), note: document.getElementById('cmp-nums-note').textContent } })()`)
   check(!nums.hidden && nums.rows.length >= 2, `the numbers of A and B are shown (${JSON.stringify(nums.rows.slice(0, 3))})`)
   check(nums.rows.some((r) => r[0] === 'Triangles' && /^[+\u2212]|^0$/.test(r[3])) && !nums.rows.some((r) => /^Size|^Volume/.test(r[0])), 'a GLB in metres against an STL without a unit: triangles are compared, sizes and volume are not')
-  check(/not state the same unit/.test(nums.note), 'the table says why the sizes are not compared')
+  check(/requires the same confirmed unit for both models/.test(nums.note), 'the table says why the sizes are not compared')
   const sizes = await ev(`(() => { const c = window.__h.compare, i = c.info(); const s = c.model.scale; return { size: i.size, scale: [s.x, s.y, s.z] } })()`)
   check(sizes.scale.join() === '1,1,1', 'B is not scaled')
   // the size B shows is the size of the file: the same number as a single view of that file would give
@@ -191,14 +191,22 @@ try {
   const keepText = await ev(`document.getElementById('keep-text').textContent`)
   check(!/bracket/.test(keepText), `the kept-file note does not name B (${JSON.stringify(keepText)}; ${kept} databases)`)
 
-  // replace B with a file that is not a model: the old B was given back before the new one was decoded, and the person is told why
+  // replace B with a file that is not a model: the old B stays until a new one has been read and checked, and the person is told why
+  const oldB = await ev(`window.__h.compare.model.uuid`)
+  const oldHead = await ev(`document.getElementById('cmp-b').textContent`)
   await ev(`(async () => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(10)], 'nothing.glb')); const i = document.getElementById('file-input-b'); i.files = dt.files; i.dispatchEvent(new Event('change')) })()`)
-  await waitFor(`document.getElementById('msg-text').textContent.length > 0 && !window.__h.compare.hasModel`, 20000, 'the message for a file that cannot be read')
-  check(/GLB|read|damaged/i.test(await ev(`document.getElementById('msg-text').textContent`)), 'a file that cannot be read is said so, and B is empty')
+  await waitFor(`document.getElementById('cmp-status').dataset.kind === 'error' && document.getElementById('cmp-cancel-b').hidden`, 20000, 'the message for a file that cannot be read')
+  const why = await ev(`(() => { const e = document.getElementById('cmp-status'); return { text: e.textContent, shown: e.getClientRects().length > 0 } })()`)
+  check(why.shown && /This GLB file \(.+\) cannot be read\./.test(why.text), `a file that cannot be read is said so (${JSON.stringify(why.text)})`)
+  const kept1 = await ev(`(() => { const c = window.__h.compare; return { has: c.hasModel, uuid: c.model && c.model.uuid, inScene: Boolean(c.model && c.model.parent), head: document.getElementById('cmp-b').textContent, button: document.getElementById('cmp-open').textContent } })()`)
+  check(kept1.has && kept1.uuid === oldB && kept1.inScene && kept1.head === oldHead && /bracket\.stl/.test(kept1.head) && kept1.button === 'Replace B…', `and the old B stays (${kept1.head})`)
+
+  // a replacement that can be read takes the place of the old B
+  await addB(fileB, 'bracket.stl')
+  await waitFor(`window.__h.compare.model && window.__h.compare.model.uuid !== ${JSON.stringify(oldB)}`, 60000, 'the new B in place of the old one')
+  check(await ev(`document.getElementById('cmp-status').hidden`), 'a readable replacement takes the place of the old B and the message goes')
 
   // Close B: the file is given back, the view stays
-  await addB(fileB, 'bracket.stl')
-  await bShown()
   await press('cmp-close-b')
   check((await ev(`window.__h.compare.hasModel === false && window.__h.compare.active === true`)), 'Close B: B is gone, the comparison stays open')
   check(await ev(`document.getElementById('cmp-nums').hidden`), 'Close B: the numbers go with B')
