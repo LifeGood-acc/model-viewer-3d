@@ -3,8 +3,9 @@
 // COPY that is on screen (the loaded model; the file on disk is never touched); the export section then writes that copy.
 // The first change takes a snapshot, `reset` goes back to it.
 import * as THREE from 'three'
-import { mergeMeshes } from './mesh-tools.js'
+import { MAX_ISSUE_EDGES, mergeMeshes } from './mesh-tools.js'
 import { runTask } from './tools-run.js'
+import { captureScene, invalidateSceneChecks, visibleInScene } from './scene-revision.js'
 
 // metres per unit
 export const UNIT_METERS = { µm: 1e-6, mm: 1e-3, cm: 1e-2, m: 1, in: 0.0254, ft: 0.3048 }
@@ -37,6 +38,7 @@ function snap(A) {
 export const hasChanges = (A) => snaps.has(A) && snaps.get(A).changes.length > 0
 export const changeList = (A) => (snaps.has(A) ? [...snaps.get(A).changes] : [])
 export function forget(A) {
+  invalidateSceneChecks(A)
   const s = snaps.get(A)
   if (s) {
     // what the tools replaced or removed is not needed any more
@@ -93,6 +95,7 @@ const centerLocal = (A) => {
   return c.applyMatrix4(new THREE.Matrix4().copy(A.modelRoot.matrixWorld).invert())
 }
 const finish = (A, label) => {
+  invalidateSceneChecks(A)
   snap(A).changes.push(label)
   A.afterChange()
 }
@@ -324,7 +327,6 @@ export async function decimate(A, opts, { onProgress, setCancel } = {}) {
   return { parts: picked.length, trianglesIn, trianglesOut, skipped }
 }
 
-const MAX_INSTANCES = 100000
 /** True when the matrix only rotates, mirrors and scales the same in every direction (no uneven stretch, no shear). */
 function isSimilarity(m) {
   const e = m.elements
@@ -334,65 +336,114 @@ function isSimilarity(m) {
   return s2 > 0 && c.every((x) => Math.abs(x - s2) <= 1e-6 * s2) && d.every((x) => Math.abs(x) <= 1e-6 * s2)
 }
 
-/** Checks the visible mesh parts (holes, non-manifold edges, ...) in a worker. Nothing is changed. */
-export async function analyze(A, { onProgress, setCancel, parts } = {}) {
+// Check the source before applying a nonuniform transform to Float32 positions. Rounding the transformed
+// vertices can give an originally collinear triangle a tiny area, losing the reason to withhold its mass.
+function hasDegenerateSourceFace(positions, indices) {
+  const at = (i) => 3 * (indices ? indices[i] : i)
+  const count = indices ? indices.length : positions.length / 3
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = at(i), b = at(i + 1), c = at(i + 2)
+    if (!(a >= 0 && b >= 0 && c >= 0 && a + 2 < positions.length && b + 2 < positions.length && c + 2 < positions.length)) return true
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2]
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2]
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    if (!Number.isFinite(nx + ny + nz) || (nx === 0 && ny === 0 && nz === 0)) return true
+  }
+  return false
+}
+
+/** With issueEdges, each result also gives positions in modelRoot coordinates, parallel edge types and a completeness flag.
+ * The bounded position list can be incomplete even though the counts are available for the source meshes.
+ */
+export async function analyze(A, { onProgress, setCancel, parts, issueEdges = false } = {}) {
+  const scene = captureScene(A)
   // `parts`: check just these (the part card); otherwise the visible mesh parts
-  const picked = (parts || visibleParts(A)).filter((p) => (p.kind || 'mesh') === 'mesh')
-  A.getModel().updateWorldMatrix(true, true)
+  const candidates = parts || visibleParts(A).filter((p) => visibleInScene(issueEdges ? p.obj : p.obj.parent))
+  const picked = candidates.filter((p) => (p.kind || 'mesh') === 'mesh' && (!p.obj.isInstancedMesh || p.obj.count > 0))
   const inv = new THREE.Matrix4().copy(A.modelRoot.matrixWorld).invert() // the model's units as they are now (working copy scale included)
-  const meshes = picked.map((p) => {
-    const g = p.obj.geometry
-    const m = new THREE.Matrix4().multiplyMatrices(inv, p.obj.matrixWorld)
+  let snapshotBytes = 0
+  const setups = picked.map(({ obj, label, name }) => {
+    const g = obj.geometry
+    const m = new THREE.Matrix4().multiplyMatrices(inv, obj.matrixWorld)
     const det = m.determinant()
-    let positions = copyAttr(g.getAttribute('position'), true).array
+    const position = g.getAttribute('position')
+    const count = obj.isInstancedMesh ? obj.count : 1
+    snapshotBytes += position.count * 16 + (g.index?.array.byteLength ?? 0)
+    if (issueEdges && obj.isInstancedMesh) snapshotBytes += count * 16 * Float32Array.BYTES_PER_ELEMENT
+    if (snapshotBytes > 96 * 1024 * 1024) throw new Error('the scene snapshot exceeds the memory limit for the mesh check')
+    const positions = copyAttr(position, true).array
     let indices = g.index ? g.index.array.slice() : null
-    let k = Math.cbrt(Math.abs(det)) // scale from the part's own coordinates to the model's units, for the volume
-    if (!isSimilarity(m)) {
+    let areaScale = Math.abs(det) ** (2 / 3)
+    let volumeScale = Math.abs(det)
+    let volumeReliable = Number.isFinite(det) && det !== 0
+    let edgeMatrix = m
+    let placements = null
+    let sourceDegenerate = false
+    if (obj.isInstancedMesh) {
+      areaScale = 0
+      volumeScale = 0
+      const instance = new THREE.Matrix4()
+      if (issueEdges) placements = obj.instanceMatrix.array.slice(0, count * 16)
+      for (let i = 0; i < count; i++) {
+        if (placements) instance.fromArray(placements, 16 * i)
+        else obj.getMatrixAt(i, instance)
+        const e = instance.premultiply(m).elements
+        const placed = Math.abs(instance.determinant())
+        volumeReliable &&= Number.isFinite(placed) && placed > 0
+        volumeScale += placed // exact for the stored affine transformation, including uneven scale or shear
+        areaScale += (e[0] ** 2 + e[1] ** 2 + e[2] ** 2 + e[4] ** 2 + e[5] ** 2 + e[6] ** 2 + e[8] ** 2 + e[9] ** 2 + e[10] ** 2) / 3
+      }
+    } else if (!isSimilarity(m)) {
       // stretched unevenly (or sheared): one cube-root factor would give a wrong area and volume, so the part is checked in the model's own units
+      sourceDegenerate = hasDegenerateSourceFace(positions, indices)
       const v = new THREE.Vector3()
+      const linear = m.clone().setPosition(0, 0, 0) // avoid rounding vertices together if the part sits far from the origin
       for (let i = 0; i < positions.length; i += 3) {
-        v.set(positions[i], positions[i + 1], positions[i + 2]).applyMatrix4(m)
+        v.fromArray(positions, i).applyMatrix4(linear)
         positions[i] = v.x
         positions[i + 1] = v.y
         positions[i + 2] = v.z
       }
-      k = 1
+      areaScale = volumeScale = 1
+      edgeMatrix = new THREE.Matrix4().makeTranslation(m.elements[12], m.elements[13], m.elements[14])
       if (det < 0) { // a mirror turns the winding around: turn it back, or a good mesh would read as inside out
         const n = indices ? indices.length : positions.length / 3
         if (!indices) indices = Uint32Array.from({ length: n }, (_, i) => i)
         for (let i = 0; i + 2 < n; i += 3) [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]]
       }
     }
-    // an InstancedMesh draws the part once per instance: area and volume count every instance (each with its own scale)
-    let scales = [k]
-    if (p.obj.isInstancedMesh && p.obj.count <= MAX_INSTANCES) {
-      scales = []
-      const im = new THREE.Matrix4()
-      for (let i = 0; i < p.obj.count; i++) {
-        p.obj.getMatrixAt(i, im)
-        const sc = isSimilarity(im) ? Math.cbrt(Math.abs(im.determinant())) : Math.sqrt((im.elements[0] ** 2 + im.elements[1] ** 2 + im.elements[2] ** 2 + im.elements[4] ** 2 + im.elements[5] ** 2 + im.elements[6] ** 2 + im.elements[8] ** 2 + im.elements[9] ** 2 + im.elements[10] ** 2) / 3) // uneven instances: an average, not exact
-        scales.push(k * sc)
-      }
-    }
-    return { name: p.label || p.name || '', positions, indices, scale: k, scales }
+    const staticLayout = !obj.isSkinnedMesh && !g.morphAttributes?.position?.length
+    return { count, placements, edgeMatrix, areaScale, volumeScale, sourceDegenerate, volumeReliable: staticLayout && volumeReliable, mesh: { name: label || name || '', positions, indices, staticLayout } }
   })
+  const meshes = setups.map((s) => s.mesh)
   const transfer = []
   for (const m of meshes) {
     transfer.push(m.positions.buffer)
     if (m.indices) transfer.push(m.indices.buffer)
   }
-  const modelAtStart = A.getModel()
-  const task = runTask('analyze', { meshes }, { transfer, onProgress })
-  if (setCancel) setCancel(() => task.cancel())
-  const { results } = await task.promise
-  if (A.getModel() !== modelAtStart) throw new Error('cancelled')
-  // volumes are in the part's own coordinates: bring them into the model's units
+  scene.check()
+  const task = runTask('analyze', { meshes, issueEdges }, { transfer, onProgress })
+  const cancel = () => task.cancel()
+  scene.signal.addEventListener('abort', cancel, { once: true })
+  let results
+  try {
+    if (setCancel) setCancel(cancel)
+    ;({ results } = await task.promise)
+    scene.check()
+  } finally {
+    scene.signal.removeEventListener('abort', cancel)
+  }
+  let room = MAX_ISSUE_EDGES
+  // Volumes and areas are in the model's units. For uneven instances the area factor remains an approximation.
   results.forEach((r, i) => {
-    const sc = meshes[i].scales
-    if (r.volume != null) r.volume *= sc.reduce((a, x) => a + x ** 3, 0)
-    r.area *= sc.reduce((a, x) => a + x ** 2, 0)
+    const setup = setups[i]
+    if (r.volume != null) r.volume = Number.isFinite(setup.volumeScale) ? r.volume * setup.volumeScale : null
+    r.sourceDegenerate = setup.sourceDegenerate || r.degenerate > 0
+    r.volumeReliable = setup.volumeReliable && Number.isFinite(r.volume) && r.volume > 0
+    r.area *= setup.areaScale
+    if (issueEdges) room -= placeIssueEdges(r, setup, room)
   })
-  const total = { triangles: 0, boundaryEdges: 0, nonManifoldEdges: 0, flippedEdges: 0, degenerate: 0, holes: 0, components: 0, watertight: results.length > 0, area: 0, volume: 0, inverted: false }
+  const total = { triangles: 0, boundaryEdges: 0, nonManifoldEdges: 0, flippedEdges: 0, degenerate: 0, holes: 0, components: 0, watertight: results.length > 0, area: 0, volume: results.length ? 0 : null, inverted: false }
   for (const r of results) {
     for (const k of ['triangles', 'boundaryEdges', 'nonManifoldEdges', 'flippedEdges', 'degenerate', 'holes', 'components']) total[k] += r[k]
     total.watertight = total.watertight && r.watertight
@@ -400,13 +451,38 @@ export async function analyze(A, { onProgress, setCancel, parts } = {}) {
     total.inverted = total.inverted || !!r.inverted
     total.volume = total.volume == null || r.volume == null ? null : total.volume + r.volume
   }
-  return { results, total }
+  return issueEdges ? { results, total, issuesComplete: results.every((r) => r.issuesComplete) } : { results, total }
+}
+
+function placeIssueEdges(result, { count, placements, edgeMatrix, mesh }, room) {
+  const source = result.issueEdges
+  const types = result.issueTypes
+  const kept = Math.min(room, count * types.length)
+  result.issuesComplete = count === 0 || (mesh.staticLayout && result.issuesComplete && kept === count * types.length)
+  if (!placements && kept === types.length) {
+    const v = new THREE.Vector3()
+    for (let i = 0; i < source.length; i += 3) v.fromArray(source, i).applyMatrix4(edgeMatrix).toArray(source, i)
+    return kept
+  }
+  result.issueEdges = new Float32Array(kept * 6)
+  result.issueTypes = new Uint8Array(kept)
+  const v = new THREE.Vector3()
+  const m = edgeMatrix.clone()
+  for (let i = 0, offset = 0; offset < kept; i++) {
+    if (placements) m.fromArray(placements, 16 * i).premultiply(edgeMatrix)
+    const length = Math.min(types.length, kept - offset)
+    for (let k = 0; k < length * 6; k += 3) v.fromArray(source, k).applyMatrix4(m).toArray(result.issueEdges, offset * 6 + k)
+    result.issueTypes.set(types.subarray(0, length), offset)
+    offset += length
+  }
+  return kept
 }
 
 /** Goes back to the model as it was loaded (position, unit, up axis, removed and merged parts, decimated meshes). */
 export function reset(A) {
   const s = snaps.get(A)
   if (!s) return false
+  invalidateSceneChecks(A)
   const model = A.getModel()
   for (const m of s.created) {
     if (m.parent) m.parent.remove(m)

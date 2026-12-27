@@ -4,14 +4,17 @@
 import { weldExact } from './export.js'
 import { weldVertices } from './glb-compress.js'
 
+export const MAX_ISSUE_EDGES = 12000
+
 /**
  * Looks at a triangle mesh without changing it. Vertices with the same position count as one. Returns
  * { triangles, vertices, edges, boundaryEdges, nonManifoldEdges, flippedEdges, degenerate, holes, components, watertight, area, volume, inverted }:
  * boundaryEdges belong to one triangle only (holes), nonManifoldEdges to more than two, flippedEdges are shared by two triangles that
  * traverse them the same way (inconsistent orientation), holes are the loops the boundary edges form, volume is the enclosed volume
- * (only for a watertight mesh with consistent orientation, else null).
+ * (only for a watertight mesh with consistent orientation, else null). With issueLimit, also returns issueEdges
+ * (six coordinates per edge), issueTypes (1 boundary, 2 non-manifold) and issuesComplete. The counts are never capped.
  */
-export function analyzeMesh(positions, indices) {
+export function analyzeMesh(positions, indices, { issueLimit } = {}) {
   const n = Math.floor(positions.length / 3)
   // -0 and +0 are the same place (STL files write both): add 0 to turn -0 into 0
   const w = weldExact(Float32Array.from(positions.length === n * 3 ? positions : positions.subarray(0, n * 3), (v) => v + 0))
@@ -28,6 +31,7 @@ export function analyzeMesh(positions, indices) {
   const fwd = new Uint8Array(size)
   let edges = 0
   let degenerate = 0
+  let invalid = positions.length % 3 !== 0 || (indices ? indices.length % 3 !== 0 : n % 3 !== 0)
   let volume = 0
   let area = 0
   const parent = new Int32Array(w.positions.length / 3 + 1).map((_, i) => i)
@@ -51,12 +55,18 @@ export function analyzeMesh(positions, indices) {
     const b = at(t, 1)
     const c = at(t, 2)
     if (!(a < used.length && b < used.length && c < used.length)) {
+      invalid = true
       degenerate++
       continue
     }
     const ax = pos[3 * a], ay = pos[3 * a + 1], az = pos[3 * a + 2]
     const bx = pos[3 * b], by = pos[3 * b + 1], bz = pos[3 * b + 2]
     const cx = pos[3 * c], cy = pos[3 * c + 1], cz = pos[3 * c + 2]
+    if (!Number.isFinite(ax + ay + az + bx + by + bz + cx + cy + cz)) {
+      invalid = true
+      degenerate++
+      continue
+    }
     const ux = bx - ax, uy = by - ay, uz = bz - az
     const vx = cx - ax, vy = cy - ay, vz = cz - az
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
@@ -121,8 +131,8 @@ export function analyzeMesh(positions, indices) {
   for (const v of loopParent.keys()) loops.add(lfind(v))
   const roots = new Set()
   for (let v = 0; v < used.length; v++) if (used[v]) roots.add(find(v))
-  const watertight = boundary === 0 && nonManifold === 0
-  return {
+  const watertight = !invalid && boundary === 0 && nonManifold === 0
+  const result = {
     triangles: tri,
     vertices: used.reduce((a, b) => a + b, 0),
     edges,
@@ -138,6 +148,19 @@ export function analyzeMesh(positions, indices) {
     // a closed, consistently oriented mesh whose normals point inward (turned inside out); a cavity inside another shell points inward on purpose
     inverted: watertight && flipped === 0 && hasInvertedShell(w.positions, at, tri, find, used, volAt, areaAt)
   }
+  if (issueLimit === undefined) return result
+  const count = boundary + nonManifold
+  const kept = Math.min(count, Math.max(0, Math.min(MAX_ISSUE_EDGES, Math.floor(issueLimit) || 0)))
+  const issueEdges = new Float32Array(kept * 6)
+  const issueTypes = new Uint8Array(kept)
+  for (let h = 0, i = 0; h < size && i < kept; h++) {
+    if (cnt[h] === 0 || cnt[h] === 2) continue
+    const a = ku[h] * 3, b = kv[h] * 3
+    issueEdges.set(pos.subarray(a, a + 3), i * 6)
+    issueEdges.set(pos.subarray(b, b + 3), i * 6 + 3)
+    issueTypes[i++] = cnt[h] === 1 ? 1 : 2
+  }
+  return { ...result, issueEdges, issueTypes, issuesComplete: !invalid && kept === count }
 }
 
 /** True when a shell has negative volume and is not a cavity of a positive shell (the point of one of its vertices lies in none of the positive shells). */

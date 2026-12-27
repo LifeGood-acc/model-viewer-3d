@@ -26,6 +26,12 @@ export function unitCompare(a, b) {
   return { differ: sa !== sb, assumed: !!((a && a.assumed) || (b && b.assumed)), a: sa, b: sb }
 }
 
+/** Display B in the world units of A. Confirmed metadata is required for both sides. */
+export function comparisonScale(a, b, meters) {
+  if (!a || !b || a.assumed || b.assumed || !Object.hasOwn(meters, a.short) || !Object.hasOwn(meters, b.short)) return null
+  return meters[b.short] / meters[a.short]
+}
+
 // The numbers of A and B side by side. `a`, `b`: { tris, pointsOnly?, parts, size: [x, y, z], volume } (a number that could not be worked out is null or missing);
 // `uc`: unitCompare(a.unit, b.unit). Returns { rows: [{ key, kind: 'count' | 'length' | 'volume', a, b, delta (B minus A), pct (of A, or null when A is 0) }], lengths }.
 // Sizes and volume are only compared when both files state the same unit (`lengths`); with different or unknown units only the counts are compared, nothing is
@@ -303,10 +309,14 @@ export function createCompareView(deps) {
     const raw = new THREE.Box3()
     for (const o of meshesOf(model)) {
       o.updateWorldMatrix(true, false)
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
-      raw.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld))
+      raw.union(meshBox(o).clone().applyMatrix4(o.matrixWorld))
     }
     return raw
+  }
+  function meshBox(o) {
+    const target = o.isInstancedMesh ? o : o.geometry
+    if (!target.boundingBox) target.computeBoundingBox()
+    return target.boundingBox
   }
   function ownLooks() {
     if (looks) return looks
@@ -384,6 +394,9 @@ export function createCompareView(deps) {
     get model() {
       return model
     },
+    get modelRoot() {
+      return modelRoot
+    },
     get box() {
       return box
     },
@@ -405,6 +418,15 @@ export function createCompareView(deps) {
     assignUnit(short) {
       if (meta) meta = { ...meta, unit: { short, assigned: true } }
     },
+    setVolume(volume) {
+      if (meta) meta = { ...meta, volume }
+    },
+    setDisplayScale(scale, aBox, reposition = false) {
+      if (!model || !placement || (!reposition && placement.scale.x === scale)) return
+      placement.scale.setScalar(scale)
+      api.place(aBox)
+      api.requestRender()
+    },
     open() {
       ensure()
       canvas.hidden = false
@@ -423,8 +445,7 @@ export function createCompareView(deps) {
       const fb = new THREE.Box3()
       obj.updateMatrixWorld(true)
       for (const o of meshes) {
-        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
-        const g = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)
+        const g = meshBox(o).clone().applyMatrix4(o.matrixWorld)
         if (g.isEmpty() || ![g.min.x, g.min.y, g.min.z, g.max.x, g.max.y, g.max.z].every(Number.isFinite)) throw new Error('bad_coords')
         fb.union(g)
       }
@@ -446,14 +467,7 @@ export function createCompareView(deps) {
       if (!model) return
       if (ov) return api.overlayPlace(aBox) // in the overlay B is placed by its own rule (origin or floor), not beside A
       placement.position.set(0, 0, 0)
-      modelRoot.updateMatrixWorld(true)
-      const raw = new THREE.Box3()
-      model.traverse((o) => {
-        if (o.geometry && o.geometry.getAttribute('position') && (o.isMesh || o.isPoints || o.isLine)) {
-          o.updateWorldMatrix(true, false)
-          raw.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld))
-        }
-      })
+      const raw = rawBox()
       const off = placeBeside(aBox, raw)
       placement.position.set(off.x, off.y, off.z)
       placement.updateMatrixWorld(true)

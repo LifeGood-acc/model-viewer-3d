@@ -112,6 +112,31 @@ const save = (copy) => {
   writeFileSync(p, copy.bytes)
   return p
 }
+const trackSaveCalls = `(() => {
+  const call = orca.host.call.bind(orca.host)
+  window.__savedData = null
+  window.__saveCalls = 0
+  window.__lateExport = null
+  window.__formatWorkerStopped = false
+  orca.host.call = (method, params) => {
+    if (method === 'files.saveAs') window.__saveCalls++
+    return call(method, params)
+  }
+})()`
+async function checkCancelledCopy(fmt, worker) {
+  const result = await ev(`(async () => {
+    await window.__lateExport()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const save = document.getElementById('b-ex-save')
+    const state = document.documentElement.dataset.export
+    const hidden = document.getElementById('ex-result').hidden
+    await save.onclick()
+    return { state, hidden, disabled: save.disabled, calls: window.__saveCalls, stopped: window.__formatWorkerStopped, saved: !!window.__savedData }
+  })()`)
+  check(result.state === 'idle' && result.hidden && result.disabled && result.calls === 0 && !result.saved,
+    `${fmt}: no Save As after cancellation and late completion (${JSON.stringify(result)})`)
+  if (worker) check(result.stopped, `${fmt}: cancellation terminates the worker`)
+}
 
 try {
   let targets
@@ -139,6 +164,67 @@ try {
     check(sameHeight(again.height, src.height), `${fmt}: height ${again.height.join(' … ')} = ${src.height.join(' … ')} (up is kept)`)
     await open('parts.glb')
   }
+
+  // Hold a format job after it starts. Cancel must stop it or detach its
+  // consumer and leave Save As unavailable even if a result arrives late.
+  for (const fmt of ['glb', 'ply', '3mf']) {
+    await ev(trackSaveCalls)
+    await ev(`(async () => {
+      if (${JSON.stringify(fmt)} === 'glb') {
+        const { GLTFExporter } = await import('/h/vendor/addons/exporters/GLTFExporter.js')
+        const parse = GLTFExporter.prototype.parseAsync
+        GLTFExporter.prototype.parseAsync = async function (...args) {
+          GLTFExporter.prototype.parseAsync = parse
+          const bytes = await parse.apply(this, args)
+          return new Promise((resolve) => {
+            window.__lateExport = () => resolve(bytes)
+          })
+        }
+      } else {
+        const ActualWorker = window.Worker
+        window.Worker = class extends ActualWorker {
+          constructor(url, options) {
+            super(url, options)
+            this.exportFormat = String(url).endsWith('/export-worker.js')
+            if (this.exportFormat) window.Worker = ActualWorker
+          }
+          postMessage(data, transfer) {
+            if (!this.exportFormat) return super.postMessage(data, transfer)
+            const receive = this.onmessage
+            window.__lateExport = () => receive.call(this, { data: { bytes: new Uint8Array(64) } })
+          }
+          terminate() {
+            if (this.exportFormat) window.__formatWorkerStopped = true
+            super.terminate()
+          }
+        }
+      }
+      const format = document.getElementById('ex-format')
+      format.value = ${JSON.stringify(fmt)}
+      format.dispatchEvent(new Event('change'))
+      document.getElementById('b-ex-make').click()
+    })()`)
+    await waitFor(`typeof window.__lateExport === 'function'`, 15000, `${fmt} encoding result can be released`)
+    check(await ev(`!document.getElementById('b-ex-cancel').hidden`), `${fmt}: Cancel is available while the export result is pending`)
+    await ev(`document.getElementById('b-ex-cancel').click()`)
+    await waitFor(`document.documentElement.dataset.export === 'idle'`, 15000, `${fmt} cancelled`)
+    await checkCancelledCopy(fmt, fmt !== 'glb')
+    await open('parts.glb')
+  }
+  await ev(`(() => {
+    const ActualWorker = window.Worker
+    window.Worker = class extends ActualWorker {
+      constructor(url, options) {
+        if (String(url).endsWith('/export-worker.js')) {
+          window.Worker = ActualWorker
+          throw new Error('test worker startup failure')
+        }
+        super(url, options)
+      }
+    }
+  })()`)
+  const failedWorker = await exportCopy('ply')
+  check(failedWorker.error?.includes('could not run in the background'), 'a refused export worker reports the error without a synchronous fallback')
 
   // ----- only the visible parts
   await open('parts.glb')
@@ -235,16 +321,37 @@ try {
     if (f === 'animated.glb') check(againA && againA.anim, 'animated.glb -> compressed: the animation is kept')
   }
 
-  // ----- cancel: a compression of a larger file is stopped, nothing is kept, and the next one works
-  execFileSync('node', [join(here, 'make_big.mjs'), join(dir, 'big'), '20', '0.1'], { stdio: 'ignore' })
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/h/index.html?file=${encodeURIComponent(join(dir, 'big', 'big.glb'))}&lang=en` })
-  await sleep(300)
-  await waitFor(`document.documentElement.dataset.state === 'ok'`, 120000, 'the larger GLB')
-  await ev(`(() => { document.getElementById('b-export').click(); const f = document.getElementById('ex-format'); f.value = 'glbc'; f.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('b-ex-make').click() })()`)
-  await waitFor(`document.documentElement.dataset.export === 'busy' && !document.getElementById('b-ex-cancel').hidden`, 20000, 'the cancel button')
+  // Hold a compression after the GLB and its textures have passed the export limit checks.
+  await open('textured.glb')
+  await ev(trackSaveCalls)
+  await ev(`(() => {
+    const ActualWorker = window.Worker
+    window.Worker = class extends ActualWorker {
+      postMessage(data, transfer) {
+        if (data.type !== 'compress') return super.postMessage(data, transfer)
+        window.Worker = ActualWorker
+        this.holdsCompression = true
+        window.__lateExport = () => this.dispatchEvent(new MessageEvent('message', {
+          data: { id: data.id, type: 'done', result: { bytes: new Uint8Array(64) } },
+        }))
+      }
+      terminate() {
+        if (this.holdsCompression) window.__formatWorkerStopped = true
+        super.terminate()
+      }
+    }
+    document.getElementById('b-export').click()
+    const format = document.getElementById('ex-format')
+    format.value = 'glbc'
+    format.dispatchEvent(new Event('change', { bubbles: true }))
+    document.getElementById('b-ex-make').click()
+  })()`)
+  await waitFor(`typeof window.__lateExport === 'function'`, 20000, 'the compression request to the worker')
+  check(await ev(`document.documentElement.dataset.export === 'busy' && !document.getElementById('b-ex-cancel').hidden`),
+    'glbc: Cancel is available while compression runs')
   await ev(`document.getElementById('b-ex-cancel').click()`)
   await waitFor(`document.documentElement.dataset.export === 'idle'`, 20000, 'the cancelled state')
-  check(await ev(`document.getElementById('ex-result').hidden && document.getElementById('b-ex-save').disabled`), 'cancel: nothing is kept and Save is off')
+  await checkCancelledCopy('glbc', true)
   c = await exportCopy('glbc', { 'ex-target': '45' })
   check(!c.error && c.bytes.length > 1000, `after a cancel the next compression works (${c.bytes ? c.bytes.length : c.error} bytes)`)
 
@@ -554,17 +661,23 @@ try {
   await open('embedded.gltf')
   const em = await shown()
   check(em.tris === texRef.tris && em.textures && /meters/.test(em.unit.replace('(glTF)', 'meters')) && em.unit.includes('glTF'), `embedded.gltf opens like textured.glb (${em.tris} triangles, textures, unit "${em.unit}")`)
-  // files chosen together: the .gltf finds its .bin and its picture
-  const chooseFiles = async (names, sel = '#file-input') => {
+  // Submit the picker input. Callers wait for either a completed load or the question they expect to answer.
+  const pickFiles = async (names, beforePick) => {
     await send('Page.navigate', { url: `http://127.0.0.1:${port}/h/index.html?nodoc=1&lang=en` })
     await sleep(300)
     await waitFor(`document.documentElement.dataset.state === 'start'`, 20000, 'the start page')
+    await beforePick?.()
     await send('DOM.enable')
     const doc = await send('DOM.getDocument')
-    const inp = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: sel })
-    await send('DOM.setFileInputFiles', { files: names.map((n) => join(samples, n)), nodeId: inp.result.nodeId })
+    const inp = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#file-input' })
+    const picked = await send('DOM.setFileInputFiles', { files: names.map((n) => join(samples, n)), nodeId: inp.result.nodeId })
+    if (picked.error) throw new Error(picked.error.message)
+  }
+  const chooseFiles = async (names) => {
+    await pickFiles(names)
     await waitFor(`['ok', 'error'].includes(document.documentElement.dataset.state) || !document.getElementById('drop-note').hidden || !document.getElementById('drop-gate').hidden`, 30000, 'the files to open')
   }
+  // Files chosen together: the .gltf finds its .bin and its picture.
   await chooseFiles(['split.gltf', 'split.bin', 'split-tex.png'])
   const sp = await shown()
   check(sp.state === 'ok' && sp.tris === texRef.tris && sp.textures, `split.gltf + split.bin + split-tex.png: ${sp.tris} triangles with the texture`)
@@ -607,9 +720,32 @@ try {
       images: Array.from({ length: 6 }, (_, i) => ({ uri: `i${i}.png` })) }
     const glb = gltfToGlb(doc, (uri) => (uri === 'b.bin' ? bin : fakePng)).glb
     writeFileSync(join(samples, 'costly.glb'), Buffer.from(glb))
-    await chooseFiles(['costly.glb'])
-    check(await ev(`!document.getElementById('drop-gate').hidden && /graphics memory/.test(document.getElementById('drop-gate-text').textContent)`), 'a GLB whose pictures cost over 1.5 GB of graphics memory: the person is asked first')
-    check((await ev(`document.documentElement.dataset.state`)) !== 'ok', 'nothing was decoded before the answer')
+    await pickFiles(['costly.glb'], () => ev(`(async () => {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
+      const parse = GLTFLoader.prototype.parse
+      window.__costlyDecodeCalls = 0
+      window.__restoreCostlyParse = () => { GLTFLoader.prototype.parse = parse }
+      GLTFLoader.prototype.parse = function (bytes, path, done, failed) {
+        window.__costlyDecodeCalls++
+        failed(new Error('costly.glb reached the decoder without consent'))
+      }
+    })()`))
+    await waitFor(`!!document.getElementById('confirm-text') || window.__costlyDecodeCalls > 0 ||
+      ['ok', 'error'].includes(document.documentElement.dataset.state) || !document.getElementById('drop-note').hidden ||
+      !document.getElementById('drop-gate').hidden`, 15000, 'the decoded load budget dialog or an unexpected outcome')
+    const budget = await ev(`({ warning: document.getElementById('confirm-text')?.textContent ?? '',
+      decoderCalls: window.__costlyDecodeCalls, state: document.documentElement.dataset.state })`)
+    check(/for 6 textures/.test(budget.warning),
+      `a GLB whose pictures cost over 1.5 GB asks first about all six textures (${JSON.stringify(budget)})`)
+    check(budget.decoderCalls === 0 && budget.state === 'loading', 'the decoder has not started before the answer')
+    if (budget.warning) {
+      await ev(`document.querySelector('#confirm .confirm-buttons button:last-child').click()`)
+      await waitFor(`!document.getElementById('confirm') && document.documentElement.dataset.state === 'start' &&
+        document.getElementById('b-load-cancel').hidden`, 15000, 'the start page after declining the load budget')
+      check(await ev(`window.__costlyDecodeCalls === 0 && window.__h.parts.length === 0 && document.getElementById('drop-note').hidden`),
+        'declining the budget leaves the start page empty without decoding or an error notice')
+    }
+    await ev(`window.__restoreCostlyParse()`)
   }
 
   // ----- E2b: FBX, PCD, XYZ, G-code, and the USDZ notice

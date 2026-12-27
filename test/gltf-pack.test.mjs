@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { findNeighbor, glbBudget, gltfExternalUris, gltfNeeds, gltfToGlb, imageSize, readGlbJson, stripBasisu, uriPath, withGlbJson } from '../editor/gltf-pack.js'
+import { findNeighbor, glbBudget, gltfExternalUris, gltfNeeds, gltfSceneBudget, gltfToGlb, imageSize, readGlbJson, stripBasisu, uriPath, withGlbJson } from '../editor/gltf-pack.js'
 
 // one triangle: 3 positions (36 bytes) and 3 indices (6 bytes, padded to 8)
 const tri = () => {
@@ -68,6 +68,16 @@ test('pictures: a data: picture and a file become views; a missing picture is li
   assert.deepEqual([...binChunk(r.glb).subarray(v.byteOffset, v.byteOffset + 8)], [...PNG.subarray(0, 8)])
 })
 
+test('packing a glTF respects the byte limit before allocating the GLB and reuses a repeated buffer', () => {
+  const bytes = tri()
+  const doc = gltf('same.bin', { buffers: [{ byteLength: 44, uri: 'same.bin' }, { byteLength: 44, uri: 'same.bin' }] })
+  doc.bufferViews.push({ buffer: 1, byteOffset: 0, byteLength: 36 })
+  assert.throws(() => gltfToGlb(doc, () => bytes, 32), { message: 'gltf_too_big' })
+  const packed = gltfToGlb(doc, () => bytes)
+  assert.equal(packed.bytes, 44)
+  assert.equal(readGlbJson(packed.glb).bufferViews.at(-1).byteOffset, 0)
+})
+
 test('a missing buffer is an error that names the files; a short one is too', () => {
   assert.throws(() => gltfToGlb(gltf('x.bin'), () => null), (e) => e.message === 'gltf_missing_files' && e.missing[0] === 'x.bin')
   assert.throws(() => gltfToGlb(gltf('x.bin'), () => new Uint8Array(10)), (e) => e.message === 'gltf_short_buffer' && e.uri === 'x.bin')
@@ -131,6 +141,19 @@ test('glbBudget: triangles, vertices and the GPU memory of the pictures from the
   assert.equal(glbBudget(new Uint8Array(10).buffer), null)
   assert.deepEqual(imageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x01, 0x00, 0x02, 0x00, 3, 1, 0x22, 0, 1, 0x03, 0x11, 0x01])), { w: 512, h: 256 }, 'JPEG start-of-frame')
   assert.equal(imageSize(new Uint8Array(40)), null)
+})
+
+test('glTF budgets include meshes placed more than once, extra scenes and GPU copies', () => {
+  const doc = {
+    accessors: [{ count: 36 }, { count: 10 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    scenes: [{ nodes: [0] }, { nodes: [2] }],
+    nodes: [{ children: [1, 2] }, { mesh: 0 }, { mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 1 } } } }],
+  }
+  assert.deepEqual(gltfSceneBudget(doc), { tris: 252, verts: 756, points: 0, placements: 21, instanceBytes: 1280, sceneNodes: 4, tooLarge: false })
+  assert.equal(gltfSceneBudget(doc, { maxPlacements: 20 }).tooLarge, true)
+  const nested = { scenes: [{ nodes: [0] }], nodes: [{ children: [0] }] }
+  assert.equal(gltfSceneBudget(nested, { maxDepth: 3 }).tooLarge, true)
 })
 
 test('a missing picture takes its texture out of the materials (a gray stand-in would break a normal map)', () => {

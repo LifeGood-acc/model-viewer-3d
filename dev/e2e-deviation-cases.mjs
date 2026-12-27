@@ -65,11 +65,13 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
   }
   async function loadB(name) {
     await chooseFile('file-input-b', name)
-    await wait(`!${el('cmp-open')}.disabled`, `B load settles for ${name}`)
+    await waitForBLoad(`B load settles for ${name}`)
     if (!await ev(`window.__h.compare.info()?.name === ${JSON.stringify(name)} && ${el('cmp-status')}.hidden`)) {
       throw new Error(`Expected B to show ${name}: ${await text('cmp-status')}`)
     }
   }
+  // The replacement picker stays enabled during a read. The cancel action tracks the active load.
+  const waitForBLoad = (label) => wait(`${el('cmp-cancel-b')}.hidden`, label)
   async function openMap() {
     await ev(`${el('cmp-map')}.querySelector('summary').focus()`)
     if (!await ev(`${el('cmp-map')}.open`)) await key('Enter')
@@ -173,7 +175,7 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
     input.dispatchEvent(new Event('change'))
     ${el('cmp-cancel-b')}.click()
   })()`)
-  await wait(`!${el('cmp-open')}.disabled`, 'cancelled B replacement settles')
+  await waitForBLoad('cancelled B replacement settles')
   check(await ev(`window.__h.compare.model === ${bBefore} && ${el('cmp-status')}.hidden`), 'cancelled replacement retains B')
 
   const sameModels = `window.__h.parts[0]?.obj === ${aBefore} && window.__h.compare.model === ${bBefore}`
@@ -189,7 +191,7 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
   ]) {
     await chooseFile('file-input-b', name)
     // Wait for settlement, then assert failure separately so unexpected success cannot time out the rest.
-    await wait(`!${el('cmp-open')}.disabled`, `invalid B replacement settles: ${name}`)
+    await waitForBLoad(`invalid B replacement settles: ${name}`)
     check(await errorShown('cmp-status', 'status') && await ev(sameModels), `B shows an error and both original models stay after ${name}`)
     await chooseFile('file-input', name)
     await wait("document.documentElement.dataset.state !== 'loading'", `invalid A replacement settles: ${name}`)
@@ -248,6 +250,10 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
     const max = lang === 'de' ? /Max\. 2 mm/g : /max 2 mm/g
     const rms = lang === 'de' ? /RMS 1,4142 mm/g : /RMS 1\.4142 mm/g
     check(await mapShown() && local.match(max)?.length === 2 && local.match(rms)?.length === 2, `${lang}: local max 2 mm, RMS 1.4142 mm`)
+    check((await text('dev-threshold')).includes(lang === 'de' ? '0,001 mm' : '0.001 mm') &&
+      /A → B/.test(local) && /B → A/.test(local) &&
+      (local.match(lang === 'de' ? /6 über Toleranz/g : /6 above tolerance/g)?.length === 2),
+      `${lang}: shared legend shows tolerance and directed sample counts`)
     check((await text('cmp-b')).includes('mm') && (await text('cmp-b')).includes(assigned) && !await visible('cmp-units') &&
       (await text('dev-b')).includes(assigned), `${lang}: header and measurement show the confirmed millimeters without a conflicting warning`)
     check(before === await ev("JSON.stringify(window.__h.compare.model.children[0].geometry.getAttribute('position').array)"),
@@ -374,6 +380,31 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
   await open('plate-mm.3mf')
   const dims = await text('info-dims-row')
   check(/120\s*mm.*50\s*mm.*6\s*mm/s.test(dims), '3MF dimensions are 120 × 50 × 6 mm')
+  const openInspection = () => ev(`(() => {
+    if (${el('b-panel')}.getAttribute('aria-pressed') === 'false') ${el('b-panel')}.click()
+    document.querySelector('#side-tabs [aria-controls="tp-info"]').click()
+    ${el('print-inspection')}.open = true
+  })()`)
+  const choose = (id, value, event = 'change') => ev(`(() => {
+    const input = ${el(id)}
+    input.value = ${JSON.stringify(value)}
+    input.dispatchEvent(new Event(${JSON.stringify(event)}))
+  })()`)
+  const inspect = async () => {
+    await press('print-run')
+    await wait(`!${el('print-run')}.hasAttribute('aria-busy')`, 'print inspection settles')
+  }
+  await openInspection()
+  await choose('print-mm', '7', 'input')
+  await inspect()
+  check(/4 samples below/.test(await text('print-status')) && await visible('print-jump'), 'the 6 mm plate is marked at a 7 mm minimum')
+  await press('print-jump')
+  check(/6 mm/.test(await text('print-finding-detail')), 'jump shows the thin sample value')
+  await choose('print-mm', '5', 'input')
+  await inspect()
+  check(/0 samples below/.test(await text('print-status')) && !await visible('print-jump'), 'the plate is above a 5 mm minimum')
+  await ev(`${el('print-run')}.click(); ${el('print-clear')}.click()`)
+  check(/cancelled/.test(await text('print-status')) && !await visible('print-jump'), 'cancel clears findings during a pending worker run')
   await startCompare()
   await loadB('plate-mm.3mf')
   await openMap()
@@ -381,6 +412,188 @@ export async function runDeviationCases({ ev, open, check, waitFor, chooseFile, 
   await key('Enter')
   await done()
   check(await mapShown() && (await text('dev-values')).match(/max 0 mm/g)?.length === 2, 'identical 3MF meshes: zero with their file units')
+  await choose('dev-tolerance', '2', 'input')
+  check(!await mapShown(), 'changing tolerance clears the old comparison')
+  await press('dev-run')
+  await done()
+  check(await mapShown() && (await text('dev-threshold')).includes('2 mm') && (await text('dev-values')).includes('0 above tolerance'),
+    'rerun uses the entered tolerance')
+
+  await open('local-flat.ply', '&lang=de')
+  await setViewport(700, 780)
+  await openInspection()
+  await choose('print-mode', 'print')
+  await inspect()
+  check(/8 offene Kanten/.test(await text('print-status')) && /Teilergebnis/.test(await text('print-status')) &&
+    await visible('print-jump'), 'open geometry is localized and the German result reports incomplete coverage')
+  await press('print-jump')
+  check(/Offene Kanten/.test(await text('print-finding-detail')), 'jump locates the marked open edge')
+  check(await ev(`${el('print-inspection')}.scrollWidth <= ${el('print-inspection')}.clientWidth`), 'print inspection fits the narrow sidebar')
+
+  async function click(id) {
+    const point = await ev(`(() => {
+      const input = ${el(id)}
+      input.scrollIntoView({ block: 'center', inline: 'nearest' })
+      const r = input.getBoundingClientRect()
+      const x = r.left + r.width / 2, y = r.top + r.height / 2
+      return input.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+    })()`)
+    if (!point) throw new Error(`Control is covered: ${id}`)
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+    }
+  }
+  async function enterNumber(id, value) {
+    await click(id)
+    await ev(`${el(id)}.select()`)
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', commands: ['selectAll'] })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA' })
+    await send('Input.insertText', { text: String(value) })
+    if (!await ev(`${el(id)}.valueAsNumber === ${value}`)) throw new Error(`Number entry failed: ${id}`)
+  }
+  async function selectOption(id, value) {
+    const selection = await ev(`(() => {
+      const input = ${el(id)}
+      input.focus()
+      const options = Array.from(input.options)
+      const target = options.find(({ value }) => value === ${JSON.stringify(value)})
+      if (!target) return null
+      const prefix = target.text.trim().charAt(0).toLocaleLowerCase()
+      return { prefix, matches: options.filter((o) => o.text.trim().toLocaleLowerCase().startsWith(prefix)).length }
+    })()`)
+    if (!selection?.prefix) throw new Error(`No option ${value} in ${id}`)
+    const { prefix, matches } = selection
+    // Use native typeahead so the macOS selector does not open a system popup.
+    const selected = () => ev(`${el(id)}.value === ${JSON.stringify(value)}`)
+    for (let i = 0; i < matches && !await selected(); i++) {
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: prefix, text: prefix, unmodifiedText: prefix })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: prefix })
+    }
+    if (!await selected()) throw new Error(`Keyboard selection failed: ${id} → ${value}`)
+  }
+  const runPrint = async () => {
+    await click('print-run')
+    await wait(`!${el('print-run')}.hasAttribute('aria-busy')`, 'print inspection worker settles')
+  }
+  const focusMark = () => ev(`(() => {
+    const { scene, controls } = window.__h
+    const group = scene.getObjectByName('print-inspection-marks')
+    const mark = group?.children.find((o) => o.renderOrder === 33)
+    const pos = mark?.geometry.getAttribute('position')
+    if (!pos) return null
+    const local = controls.target.clone().fromBufferAttribute(pos, 0)
+    if (pos.count === 2) local.lerp(controls.target.clone().fromBufferAttribute(pos, 1), 0.5)
+    const world = mark.localToWorld(local)
+    return { point: world.toArray(), atMarker: world.distanceTo(controls.target) < 1e-5, vertices: pos.count }
+  })()`)
+
+  // Only delayed delivery and the clock are simulated. The same browser controls exercise the real worker in the successful cases.
+  async function checkWorkerLifecycle({ file, run, cancel, status, absent, lang }) {
+    await ev(`(() => {
+      const NativeWorker = window.Worker
+      const timeout = window.setTimeout
+      const state = window.__delayedInspection = { short: true, jobs: [] }
+      window.Worker = class extends NativeWorker {
+        constructor(url, options) {
+          if (!String(url).endsWith(${JSON.stringify(file)})) return new NativeWorker(url, options)
+          const job = { stopped: false, postMessage() {}, terminate() { this.stopped = true } }
+          state.jobs.push(job)
+          return job
+        }
+      }
+      window.setTimeout = (fn, ms, ...args) => timeout(fn, state.short && ms === 30000 ? 500 : ms, ...args)
+      state.restore = () => { window.Worker = NativeWorker; window.setTimeout = timeout; delete window.__delayedInspection }
+    })()`)
+    try {
+      await click(run)
+      const timeoutText = lang === 'de' ? 'Zeit' : 'time'
+      await wait(`${el(status)}.textContent.includes(${JSON.stringify(timeoutText)}) && window.__delayedInspection.jobs[0]?.stopped`, 'worker times out and terminates')
+      check(await ev(absent), `${lang}: ${run} shows no findings after the time limit`)
+      await ev('window.__delayedInspection.short = false')
+      await click(run)
+      await click(cancel)
+      const message = await text(status)
+      await ev('window.__delayedInspection.jobs[1].onmessage({ data: { result: {} } })')
+      const stopped = await ev('window.__delayedInspection.jobs[1].stopped')
+      check(stopped && /cancelled|abgebrochen/.test(message) && (await text(status)) === message && await ev(absent),
+        `${lang}: ${run} ignores a late worker reply after cancellation`)
+    } finally {
+      await ev('window.__delayedInspection.restore()')
+    }
+  }
+
+  for (const lang of ['en', 'de']) {
+    await open('plate-mm.3mf', '&lang=' + lang)
+    await setViewport(700, 780)
+    await openInspection()
+    await enterNumber('print-mm', 7)
+    await runPrint()
+    await click('print-jump')
+    check((await focusMark())?.atMarker && /6 mm/.test(await text('print-finding-detail')),
+      `${lang}: narrow wall inspection finds the 6 mm sample and focuses its marker`)
+    const noPrintMarks = "!window.__h.scene.getObjectByName('print-inspection-marks')"
+    const printLifecycle = { file: 'print-inspection-worker.js', run: 'print-run', cancel: 'print-clear', status: 'print-status', absent: noPrintMarks, lang }
+    await checkWorkerLifecycle(printLifecycle)
+
+    await open('print-findings.3mf', '&lang=' + lang)
+    await openInspection()
+    await selectOption('print-mode', 'print')
+    await selectOption('print-axis', 'z+')
+    await enterNumber('print-angle', 90)
+    await runPrint()
+    check((await text('print-status')).startsWith(lang === 'de' ? '0 Überhangflächen' : '0 overhang faces'), `${lang}: 90° excludes the raised underside`)
+    await enterNumber('print-angle', 45)
+    await runPrint()
+    check((await text('print-status')).startsWith(lang === 'de' ? '2 Überhangflächen' : '2 overhang faces'), `${lang}: +Z at 45° finds the raised underside`)
+    await selectOption('print-finding', 'overhang')
+    await click('print-jump')
+    const plus = await focusMark()
+    await enterNumber('print-finding-index', 2)
+    await click('print-jump')
+    const second = await focusMark()
+    await selectOption('print-finding', 'nonmanifold')
+    await click('print-jump')
+    const edge = await focusMark()
+    check(plus?.atMarker && second?.atMarker && plus.vertices === 1 && second.vertices === 1 &&
+      JSON.stringify(plus.point) !== JSON.stringify(second.point) && edge?.atMarker && edge.vertices === 2,
+      `${lang}: the camera follows two overhang markers and a non-manifold edge marker`)
+    await selectOption('print-axis', 'z-')
+    await runPrint()
+    await selectOption('print-finding', 'overhang')
+    await click('print-jump')
+    const minus = await focusMark()
+    check(minus?.atMarker && minus.vertices === 1 && plus && JSON.stringify(plus.point) !== JSON.stringify(minus.point),
+      `${lang}: reversing the build axis moves the overhang and its camera target`)
+    await checkWorkerLifecycle(printLifecycle)
+    check(await ev(`${el('print-inspection')}.scrollWidth <= ${el('print-inspection')}.clientWidth`), `${lang}: both print modes fit the narrow panel`)
+
+    await open('plate-points.ply', '&lang=' + lang)
+    if (await ev(`${el('b-panel')}.getAttribute('aria-pressed') === 'false'`)) await click('b-panel')
+    await assignMm(lang === 'de' ? 'Festlegen' : 'Set as')
+    if (await ev(`${el('b-panel')}.getAttribute('aria-pressed') === 'true'`)) await click('b-panel')
+    await startCompare()
+    await loadB('plate-points-plus-5.ply')
+    await measureWithBUnit()
+    await done()
+    await enterNumber('dev-tolerance', 2)
+    await click('dev-run')
+    await done()
+    const marker = () => ev(`(() => {
+      const scale = document.querySelector('.dev-scale')
+      return scale.hasAttribute('data-threshold') ? scale.style.getPropertyValue('--dev-threshold') : ''
+    })()`)
+    const above = lang === 'de' ? /78 über Toleranz/g : /78 above tolerance/g
+    check(await mapShown() && (await text('dev-values')).match(above)?.length === 2 && await marker() === '40%',
+      `${lang}: 5 mm deviation, 78 above 2 mm in each direction and scale marker at 40%`)
+    await enterNumber('dev-tolerance', 6)
+    await click('dev-run')
+    await done()
+    const zero = lang === 'de' ? /0 über Toleranz/g : /0 above tolerance/g
+    check(await mapShown() && (await text('dev-values')).match(zero)?.length === 2 && !await marker(),
+      `${lang}: both counters drop to zero and the out-of-range scale marker disappears`)
+    await checkWorkerLifecycle({ file: 'deviation-worker.js', run: 'dev-run', cancel: 'dev-clear', status: 'dev-status',
+      absent: `${el('dev-results')}.hidden && !window.__h.scene.getObjectByName('deviation-map')`, lang })
+  }
 }
 
 async function comparisonPoses(ev) {

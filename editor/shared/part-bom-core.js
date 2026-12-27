@@ -107,21 +107,24 @@ export function sizesFromLines(lines, partCount) {
 const round4 = (x) => (Number.isFinite(x) ? Math.round(x * 1e4) / 1e4 : 0)
 
 /** The Model Viewer's parts as lines. items: [{ path: [names of the groups above], name, tris, verts, ext }]; parts with the same groups, name, triangles, points and size are one line.
- *  `ext` is optional (null while it is not worked out). Returns lines in the order of the first part. */
+ *  `ext` is optional (null while it is not worked out). `quantity` is the number of placements represented by one item (default 1).
+ *  Returns lines in the order of the first part. `meshes` refers to item indices, regardless of quantity. */
 export function linesFromParts(items) {
   const lines = []
   const by = new Map()
   items.forEach((it, k) => {
+    const quantity = it.quantity ?? 1
+    if (quantity === 0) return
     const path = (it.path || []).map((g) => (typeof g === 'string' ? g : g.name)).filter((x) => x && String(x).trim()).join(' / ')
     const e = it.ext && Number.isFinite(it.ext[0]) ? it.ext.map(round4) : null
     const key = JSON.stringify([path, it.name, it.tris || 0, it.verts || 0, e])
     const hit = by.get(key)
     if (hit) {
-      hit.count++
+      hit.count += quantity
       hit.meshes.push(k)
       return
     }
-    const line = { path, name: String(it.name || ''), count: 1, ext: it.ext || null, meshes: [k] }
+    const line = { path, name: String(it.name || ''), count: quantity, ext: it.ext || null, meshes: [k] }
     by.set(key, line)
     lines.push(line)
   })

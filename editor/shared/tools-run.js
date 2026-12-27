@@ -15,6 +15,7 @@ function startWorker() {
 export function runTask(type, payload, { transfer = [], onProgress } = {}) {
   const id = ++seq
   let cancelled = false
+  let stopWorker = null
   let settle
   const promise = new Promise((resolve, reject) => {
     settle = { resolve, reject }
@@ -23,10 +24,12 @@ export function runTask(type, payload, { transfer = [], onProgress } = {}) {
     if (typeof document !== 'undefined') document.documentElement.dataset.toolsRunner = v // lets tests and tooling see where the work ran
   }
   const fallback = async () => {
+    if (cancelled) return
     mark('page')
     try {
       const { runCore } = await import('./tools-core.js')
-      settle.resolve(await runCore(type, payload, { progress: (f, l) => onProgress && onProgress(f, l), isCancelled: () => cancelled }))
+      if (cancelled) return
+      settle.resolve(await runCore(type, payload, { progress: (f, l) => !cancelled && onProgress && onProgress(f, l), isCancelled: () => cancelled }))
     } catch (e) {
       settle.reject(e)
     }
@@ -50,32 +53,33 @@ export function runTask(type, payload, { transfer = [], onProgress } = {}) {
         started = true
         clearTimeout(timer)
         mark('worker')
-        w.postMessage({ id, type, payload }, transfer)
+        try {
+          w.postMessage({ id, type, payload }, transfer)
+        } catch (e) {
+          stopWorker()
+          settle.reject(e)
+        }
         return
       }
       if (m.id !== id) return
       if (m.type === 'progress') onProgress && onProgress(m.fraction, m.label)
       else {
-        cleanup()
-        w.terminate() // one task, one worker
+        stopWorker()
         if (m.type === 'done') settle.resolve(m.result)
         else settle.reject(new Error(m.message))
       }
     }
     const giveUp = () => {
-      cleanup()
-      try {
-        w.terminate()
-      } catch {
-        // already gone
-      }
+      stopWorker()
       if (started) settle.reject(new Error('the worker stopped')) // the payload went to it: nothing left to do on the page
       else fallback() // it never came up (its script or a module is refused): the page does the task
     }
-    const cleanup = () => {
+    stopWorker = () => {
       clearTimeout(timer)
       w.removeEventListener('message', onMessage)
       w.removeEventListener('error', giveUp)
+      w.terminate() // a worker cannot be asked to stop in the middle of wasm
+      stopWorker = null
     }
     const timer = setTimeout(giveUp, 8000)
     w.addEventListener('message', onMessage)
@@ -85,7 +89,7 @@ export function runTask(type, payload, { transfer = [], onProgress } = {}) {
     promise,
     cancel() {
       cancelled = true
-      if (w) w.terminate() // a worker cannot be asked to stop in the middle of wasm
+      stopWorker?.()
       settle.reject(new Error('cancelled'))
     }
   }

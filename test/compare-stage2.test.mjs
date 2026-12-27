@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import * as THREE from '../editor/vendor/three.module.js'
-import { cleanLook, contrastRatio, createCompareView, OVERLAY_GREY, OVERLAY_TINT, overlayOffset, overlayOffsetFor, placeBeside, unionFit, worldSectionPlane } from '../editor/compare.js'
+import { cleanLook, comparisonScale, contrastRatio, createCompareView, OVERLAY_GREY, OVERLAY_TINT, overlayOffset, overlayOffsetFor, placeBeside, unionFit, worldSectionPlane } from '../editor/compare.js'
 import { clipPlane, niceStep, STRINGS } from '../editor/lib.js'
 import { ORCA_BG } from '../editor/shared/prefs-core.js'
 
@@ -54,6 +54,34 @@ function box(w, h, d) {
 }
 const meta = (up = 'y') => ({ name: 'b.glb', type: 'glb', bytes: 1, unit: { short: 'mm' }, up, tris: 12 })
 const aBox = { min: { x: -1, y: 0, z: -1 }, max: { x: 1, y: 2, z: 1 } }
+
+test('100 mm and 0.1 m share world bounds with the view-scale option and keep the original geometry', () => {
+  const { view } = harness()
+  const b = box(0.1, 0.1, 0.1)
+  const a = new THREE.Box3(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50))
+  const mm = { short: 'mm' }, m = { short: 'm' }, units = { mm: 0.001, m: 1 }
+  assert.equal(comparisonScale({ ...mm, assumed: true }, m, units), null)
+  assert.equal(comparisonScale({ short: 'constructor' }, m, units), null)
+  view.setModel(b.obj, { ...meta(), unit: m }, a)
+  const sourceSize = view.info().size
+  view.setDisplayScale(comparisonScale(mm, m, units), a)
+  assert.ok(view.box.min.distanceTo(a.min) < 1e-5)
+  assert.ok(view.box.max.distanceTo(a.max) < 1e-5)
+  assert.equal(Math.abs(worldSectionPlane('x', 0.5, [a, view.box], false).constant), 0)
+  assert.ok(view.overlayOn(new THREE.Scene(), { aBox: a, align: 'origin' }))
+  assert.ok(view.box.getSize(new THREE.Vector3()).distanceTo(a.getSize(new THREE.Vector3())) < 1e-5)
+  assert.deepEqual(view.info().size, sourceSize)
+  assert.deepEqual(b.mesh.scale.toArray(), [1, 1, 1])
+  view.overlayChange({ align: 'floor' })
+  const movedA = a.clone().translate(new THREE.Vector3(10, 0, 0))
+  view.setDisplayScale(comparisonScale(mm, m, units), movedA, true)
+  assert.ok(view.box.getCenter(new THREE.Vector3()).distanceTo(movedA.getCenter(new THREE.Vector3())) < 1e-5,
+    'world bounds follow a changed reference placement at the same scale')
+  view.overlayChange({ align: 'origin' })
+  view.setDisplayScale(1, a)
+  assert.deepEqual(view.box.getSize(new THREE.Vector3()).toArray(), sourceSize)
+  view.end()
+})
 
 // ---------- the section in world coordinates ----------
 test('the world section over A alone is the plane the viewer always had (clipPlane of lib.js), for every axis, side and position', () => {

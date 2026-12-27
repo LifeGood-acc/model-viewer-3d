@@ -51,14 +51,14 @@ test('no gate in the limits means no question (as planOpen)', () => {
   assert.equal(planCompare({ aBytes: 1e9, bBytes: 1e8, limits: { hardMax: HARD_MAX_BYTES } }).action, 'load')
 })
 
-test('the viewer feeds planCompare with the viewer\'s own constants and the size of A, and B never goes to the session store', () => {
+test('A and B use the same file limits and only A goes to the session store', () => {
   const js = read('viewer.js')
-  assert.ok(/planCompare\(\{ aBytes: fileInfo\.bytes, bBytes: file\.size, limits: \{ hardMax: HARD_MAX_BYTES, gate: GATE_BYTES \}/.test(js))
+  assert.ok(/planCompare\(\{ aBytes: otherBytes, bBytes: bytes, limits: \{ hardMax: HARD_MAX_BYTES, gate: GATE_BYTES \}/.test(js))
   const block = js.slice(js.indexOf('// ---------- A/B comparison'), js.indexOf('new ResizeObserver(resize)'))
   assert.ok(block.length > 1000, 'the comparison block is found')
   assert.ok(!/sessionStore|rememberFile|keepView|indexedDB|localStorage|savePrefs/.test(block), 'B stays in memory: nothing of the comparison block is stored')
   assert.ok(!/indexedDB|localStorage|sessionStorage/.test(read('compare.js')), 'compare.js stores nothing')
-  assert.ok(/rememberFile\(file\.name, buf, extOf\(file\.name\)\)/.test(js), 'A is still kept as before')
+  assert.ok(/rememberFile\(file\.name, separateFiles \? null : buf, kind, separateFiles\)/.test(js), 'A is still kept, subject to companion-file availability')
 })
 
 // ---------- units and sizes ----------
@@ -363,8 +363,9 @@ test('single view: the comparison changes nothing while it is off', () => {
   assert.ok(/if \(cmpView\.active && !cmpView\.overlay\) cmpView\.render\(scene\)/.test(js), 'B is drawn only when it is open (and not stood in A\'s scene)')
   assert.ok(/const both = cmpView\.active && cmpView\.hasModel \? unionFit/.test(js), 'a preset fits A alone unless B is shown')
   assert.ok(/fitDistance\(both \? both\.radius : diag \/ 2, camera\.fov, camera\.aspect\)/.test(js))
-  assert.ok(/if \(bDecoding\) await bDecoding/.test(js), 'A\'s load waits only while B is decoding')
-  assert.ok(/if \(cmpView\.active\) compareAfterA\(!prevView\)/.test(js))
+  assert.ok(/await reviewDecodeLoad\(cost, meta\.signal\)\s+[\s\S]*?return decoder\.run\(/.test(js), 'the common load check precedes either decode')
+  const refresh = js.slice(js.indexOf('function refreshModelView('), js.indexOf('function startCompare('))
+  assert.match(refresh, /if \(cmpView\.active\) \{[\s\S]*cmpView\.setDisplayScale\([\s\S]*compareDepth\(\)\s*\}\s*updateClip\(\)\s*if \(refit\) resetView\(\)/)
   // the style rules for two views apply only under the class that is set while comparing
   const css = read('viewer.css')
   assert.ok(/#stage\.cmp-on #gl \{ right: 50%; width: 50%; \}/.test(css))
@@ -470,7 +471,7 @@ test('numbers: A with 0 gives no percent (no division by zero), equal numbers gi
 
 test('numbers: the viewer feeds the table from A\'s parts and mesh check and from B\'s own numbers; the single view is not touched', () => {
   const js = read('viewer.js')
-  assert.ok(js.includes('compareNumbers(a, {') && js.includes('measureBVolume(obj, bTris)') && js.includes('updateCompareNumbers(u)'))
+  assert.ok(js.includes('compareNumbers(a, {') && js.includes('measureBVolume(obj, probe, bTris)') && js.includes('updateCompareNumbers(u, scale)'))
   assert.ok(js.includes('if (cmpView.active) updateCompareHeads() // A\'s volume may arrive after B is shown'))
   for (const f of ['index.html', 'panel.html']) assert.ok(read(f).includes('id="cmp-nums"') && read(f).includes('id="cmp-nums-table"'), f)
   assert.equal(read('index.html'), read('panel.html'))

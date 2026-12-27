@@ -4,64 +4,115 @@
 //   node dev/e2e-compare2.mjs  (needs Playwright's Chromium; not part of `npm test`)
 // Only Playwright's own Chromium is started (own temporary profile, own debugging port). Never Google Chrome, no other browser, nothing is installed.
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runDeviationCases } from './e2e-deviation-cases.mjs'
+import { browserPath } from './browser.mjs'
 
 const deviation = process.argv.includes('--deviation')
 
-// The newest Playwright Chromium on this machine (Playwright's browser folders only), or null. It only looks, it never installs.
-function findPlaywrightChromium() {
-  const roots = []
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH && process.env.PLAYWRIGHT_BROWSERS_PATH !== '0') roots.push(process.env.PLAYWRIGHT_BROWSERS_PATH)
-  roots.push(join(homedir(), 'Library', 'Caches', 'ms-playwright'), join(homedir(), '.cache', 'ms-playwright'))
-  const found = []
-  for (const root of roots) {
-    let names = []
-    try { names = readdirSync(root) } catch { continue }
-    for (const name of names) {
-      const m = /^(chromium|chromium_headless_shell)-(\d+)$/.exec(name)
-      if (!m) continue
-      const base = join(root, name)
-      let subs = []
-      try { subs = readdirSync(base) } catch { continue }
-      for (const sub of subs) {
-        const candidates = m[1] === 'chromium'
-          ? [join(base, sub, 'Chromium.app', 'Contents', 'MacOS', 'Chromium'), join(base, sub, 'chrome')]
-          : [join(base, sub, 'chrome-headless-shell')]
-        for (const exe of candidates) if (existsSync(exe)) found.push({ exe, rev: Number(m[2]), shell: m[1] !== 'chromium' })
-      }
-    }
-  }
-  found.sort((a, b) => b.rev - a.rev || Number(a.shell) - Number(b.shell))
-  return found[0] || null
-}
-const browser = findPlaywrightChromium()
-if (!browser) {
-  console.error('dev/e2e-compare.mjs: Playwright Chromium was not found (looked in PLAYWRIGHT_BROWSERS_PATH and the ms-playwright folders of the user cache).')
-  console.error('This script starts only Playwright Chromium: no other browser, not even an installed one, no automatic install. Install it yourself (npx playwright install chromium) and run the script again.')
-  process.exit(1)
-}
-
+const browser = browserPath()
 const here = dirname(fileURLToPath(import.meta.url))
-const plugin = join(here, '..')
 const dir = mkdtempSync(join(tmpdir(), 'studio-e2e-'))
 const samples = join(dir, 'samples')
-execFileSync('mkdir', ['-p', samples])
-execFileSync('python3', ['-B', join(here, deviation ? 'make_deviation_samples.py' : 'make_samples.py'), '--out', samples], { stdio: 'ignore' })
+const profile = join(dir, 'profile')
+const fixturePort = join(dir, 'fixture-port')
 const modelFile = join(samples, 'parts.glb') // A: a GLB (meters)
 const fileB = join(samples, 'bracket.stl') // B: an STL (its unit is not stated, so it differs from A's)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const rnd = Math.floor(Math.random() * 80)
-const port = 9000 + rnd
-const chromePort = 9500 + rnd
-const server = spawn('python3', [join(here, 'harness_server.py'), String(port), '--sample-dir', samples], { stdio: 'ignore' })
-const chrome = spawn(browser.exe, [
-  ...(browser.shell ? ['--headless'] : ['--headless=new']), `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
-  `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
-], { stdio: 'ignore' })
+const START_MS = 15_000
+const CDP_MS = 15_000
+const CLEANUP_MS = 1500
+let port
+let interrupted = null
+function startProcess(name, program, args) {
+  // Each launch owns a new process group. Chromium can leave workers after its leader exits.
+  const child = spawn(program, args, { detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
+  const group = child.pid
+  let diagnostics = ''
+  let launchError = null
+  let closed = false
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (text) => { diagnostics = (diagnostics + text).slice(-4096) })
+  child.stderr.on('error', (error) => { diagnostics = (diagnostics + '\n' + error.message).slice(-4096) })
+  child.on('error', (error) => { launchError = error.message })
+  child.once('close', () => { closed = true })
+  const stopped = () => launchError || child.exitCode !== null || child.signalCode !== null
+  function signalGroup(signal) {
+    if (!group) return false
+    try {
+      process.kill(-group, signal)
+      return true
+    } catch (error) {
+      if (error.code === 'ESRCH') return false
+      throw error
+    }
+  }
+  async function waitForEnd() {
+    const deadline = Date.now() + CLEANUP_MS
+    do {
+      if (closed && !signalGroup(0)) return true
+      await sleep(50)
+    } while (Date.now() < deadline)
+    return closed && !signalGroup(0)
+  }
+  return {
+    stopped,
+    report: () => [`${name}: ${launchError ?? child.signalCode ?? child.exitCode ?? 'running'}`, diagnostics.trim()].filter(Boolean).join('\n'),
+    async stop() {
+      try {
+        signalGroup('SIGTERM')
+        if (await waitForEnd()) return
+        signalGroup('SIGKILL')
+        if (!await waitForEnd()) throw new Error(`${name} did not close its process group and stderr within the cleanup limit.`)
+      } finally {
+        child.stderr.destroy()
+        child.unref()
+      }
+    },
+  }
+}
+
+// Load the existing fixture handler and publish the port only after the kernel binds it to this process.
+const serveFixture = String.raw`
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import runpy
+import sys
+
+handler = runpy.run_path(sys.argv[1])["H"]
+handler.sample_dir = str(Path(sys.argv[2]).resolve(strict=True))
+with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+    Path(sys.argv[3]).write_text(f"{server.server_port}\n", encoding="ascii")
+    server.serve_forever()
+`
+let server
+let chrome
+
+async function waitForLaunchFile(file, validate, owner) {
+  const deadline = Date.now() + START_MS
+  do {
+    if (interrupted) throw interrupted
+    if (owner.stopped()) throw new Error(`Process exited before publishing ${file}.`)
+    try {
+      const value = validate(readFileSync(file, 'utf8'))
+      if (value) return value
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await sleep(50)
+  } while (Date.now() < deadline)
+  throw new Error(`Timed out waiting for ${file}.`)
+}
+const parsePort = (text) => /^\d{1,5}\n?$/.test(text) && Number(text) > 0 && Number(text) <= 65535 ? Number(text) : null
+function browserEndpoint(text) {
+  const lines = text.trim().split(/\r?\n/)
+  const port = parsePort(lines[0])
+  const path = lines[1]
+  return lines.length === 2 && port && /^\/devtools\/browser\/[a-f0-9-]{36}$/i.test(path) ? `ws://127.0.0.1:${port}${path}` : null
+}
 let failures = 0
 const results = []
 const check = (ok, what) => {
@@ -69,10 +120,84 @@ const check = (ok, what) => {
   console.log(results.at(-1))
   if (!ok) failures++
 }
-let ws
-let id = 0
-const pend = new Map()
-const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })) })
+function connectCdp(url) {
+  const socket = new WebSocket(url)
+  const pending = new Map()
+  let nextId = 0
+  let failed = null
+  let settleOpen
+  let rejectOpen
+  const ready = new Promise((resolve, reject) => { settleOpen = resolve; rejectOpen = reject })
+  const openTimer = setTimeout(() => close(new Error('Timed out opening the Chromium WebSocket.')), START_MS)
+  function close(error = new Error('Chromium WebSocket closed by the harness.')) {
+    if (failed) return
+    failed = error
+    clearTimeout(openTimer)
+    rejectOpen(error)
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer)
+      reject(error)
+    }
+    pending.clear()
+    if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close()
+  }
+  socket.addEventListener('open', () => { clearTimeout(openTimer); settleOpen() })
+  socket.addEventListener('error', () => close(new Error('Chromium WebSocket failed.')))
+  socket.addEventListener('close', ({ code, reason }) => close(new Error(`Chromium WebSocket closed (${code}${reason ? `: ${reason}` : ''}).`)))
+  socket.addEventListener('message', ({ data }) => {
+    if (failed) return
+    try {
+      const response = JSON.parse(data)
+      if (response.method === 'Runtime.exceptionThrown' && response.sessionId === session) {
+        const detail = response.params.exceptionDetails
+        console.error('PAGE ERROR', detail.exception?.description || detail.text)
+      }
+      if ((response.method === 'Target.detachedFromTarget' && response.params.sessionId === session) ||
+          (response.method === 'Inspector.detached' && response.sessionId === session)) {
+        close(new Error('Chromium detached the test tab.'))
+        return
+      }
+      const request = pending.get(response.id)
+      if (!request) return
+      if (response.sessionId !== request.sessionId) throw new Error(`Unexpected CDP session for ${request.method}.`)
+      pending.delete(response.id)
+      clearTimeout(request.timer)
+      if (response.error) request.reject(new Error(`${request.method}: ${response.error.message}`))
+      else request.resolve(response)
+    } catch (error) {
+      close(error)
+    }
+  })
+  return {
+    ready,
+    close,
+    send(method, params, sessionId) {
+      return new Promise((resolve, reject) => {
+        if (failed || socket.readyState !== WebSocket.OPEN) {
+          reject(failed ?? new Error(`Chromium WebSocket unavailable for ${method}.`))
+          return
+        }
+        const id = ++nextId
+        const timer = setTimeout(() => close(new Error(`CDP timed out: ${method}.`)), CDP_MS)
+        pending.set(id, { method, sessionId, resolve, reject, timer })
+        try {
+          socket.send(JSON.stringify({ id, method, params, sessionId }))
+        } catch (error) {
+          close(error)
+        }
+      })
+    },
+  }
+}
+let cdp
+let session
+const send = (method, params = {}) => cdp.send(method, params, session)
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    interrupted ??= new Error(`Interrupted by ${signal}.`)
+    cdp?.close(interrupted)
+  })
+}
 async function ev(expression) {
   const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
   if (r.result?.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text))
@@ -314,16 +439,27 @@ async function testOverlay() {
 }
 
 try {
-  let tries = 0
-  let targets
-  while (tries++ < 50) {
-    targets = await fetch(`http://127.0.0.1:${chromePort}/json`).then((r) => r.json()).catch(() => null)
-    if (targets) break
-    await sleep(200)
-  }
-  ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') console.error('PAGE ERROR', d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); if (d.id && pend.has(d.id)) { pend.get(d.id)({ result: d.result, error: d.error }); pend.delete(d.id) } }
-  await new Promise((r) => (ws.onopen = r))
+  mkdirSync(samples)
+  mkdirSync(profile)
+  execFileSync('python3', ['-B', join(here, deviation ? 'make_deviation_samples.py' : 'make_samples.py'), '--out', samples], {
+    timeout: 30_000, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 64 * 1024,
+  })
+  server = startProcess('Fixture server', 'python3', ['-B', '-c', serveFixture, join(here, 'harness_server.py'), samples, fixturePort])
+  port = await waitForLaunchFile(fixturePort, (text) => text.endsWith('\n') && parsePort(text), server)
+  chrome = startProcess('Playwright Chromium Headless Shell', browser, [
+    '--headless', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--use-angle=metal',
+    '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run', `--user-data-dir=${profile}`, 'about:blank',
+  ])
+  // The random browser endpoint comes from this launch's new private profile.
+  const endpoint = await waitForLaunchFile(join(profile, 'DevToolsActivePort'), browserEndpoint, chrome)
+  cdp = connectCdp(endpoint)
+  await cdp.ready
+  if (chrome.stopped()) throw new Error('Chromium exited before the test tab was created.')
+  const { result: { targetId } } = await cdp.send('Target.createTarget', { url: 'about:blank' })
+  if (!targetId) throw new Error('Chromium did not create the test tab.')
+  const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true })
+  session = attached.result?.sessionId
+  if (!session) throw new Error('Chromium did not attach the test tab.')
   await send('Page.enable')
   await send('Runtime.enable')
   await send('Emulation.setDeviceMetricsOverride', { width: deviation ? 1180 : 1200, height: 800, deviceScaleFactor: 1, mobile: false })
@@ -342,11 +478,26 @@ try {
   console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`)
 } catch (e) {
   console.error('ERROR', e.message)
+  if (e.stderr?.length) console.error(String(e.stderr).slice(-4096).trim())
   failures++
 } finally {
-  chrome.kill()
-  server.kill()
-  await sleep(500)
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+  cdp?.close()
+  const children = [chrome, server].filter(Boolean)
+  for (const result of await Promise.allSettled(children.map((child) => child.stop()))) {
+    if (result.status === 'fulfilled') continue
+    console.error('ERROR', result.reason.message)
+    failures++
+  }
+  if (interrupted && !failures) {
+    console.error('ERROR', interrupted.message)
+    failures++
+  }
+  if (failures) for (const child of children) console.error(child.report())
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+  } catch (error) {
+    console.error('ERROR', error.message)
+    failures++
+  }
 }
 process.exit(failures ? 1 : 0)

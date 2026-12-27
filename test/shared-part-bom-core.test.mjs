@@ -93,3 +93,12 @@ test('model viewer parts become lines: same groups, name, triangles, points and 
   assert.equal(out[3].ext, null)
   assert.equal(out.reduce((a, l) => a + l.count, 0), items.length) // nothing lost
 })
+
+test('the quantity of an instanced item contributes placements without multiplying selection indices', () => {
+  const bolt = { name: 'Bolt', tris: 100, verts: 60, ext: [10, 3, 3] }
+  const out = linesFromParts([{ ...bolt, quantity: 5 }, bolt, { name: 'Empty', quantity: 0 }])
+  assert.equal(out.length, 1)
+  assert.equal(out[0].count, 6)
+  assert.deepEqual(out[0].meshes, [0, 1])
+  assert.deepEqual(meshesOfLines(out, [0]), [0, 1])
+})

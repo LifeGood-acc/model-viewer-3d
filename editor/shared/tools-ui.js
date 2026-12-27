@@ -8,7 +8,7 @@ const DETAIL_ERROR = { careful: 0.01, normal: 0.05, target: 1 } // relative erro
 
 /**
  * ctx: { t, locale, A, hasModel(), selectedPart() -> index in A.getParts() or -1, measure() -> { size: [x, y, z], tris },
- *        fmtLen(n), view() -> { renderer, scene, camera, canvas, helpers }, resize(), nextFrame() }
+ *        fmtLen(n), view() -> { renderer, scene, camera, canvas, helpers }, resize(), nextFrame(), issueEdges?: boolean }
  */
 export function initToolsUi(ctx) {
   const { t, A } = ctx
@@ -168,6 +168,7 @@ export function initToolsUi(ctx) {
     lastPct = -1
     try {
       const r = await S.analyze(A, {
+        issueEdges: ctx.issueEdges,
         onProgress: progress,
         setCancel: (fn) => {
           cancelTask = fn

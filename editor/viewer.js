@@ -26,9 +26,9 @@ import { linesFromParts, sizesFromLines } from './shared/part-bom-core.js'
 import { PLUGIN_VERSION } from './version.js'
 import { rowsFromPaths } from './shared/part-tree-core.js'
 import * as S from './shared/tools-scene.js'
-import { suggestName, triangleCount, write3MF, writeGLB, writeOBJ, writePLY, writeSTL } from './shared/export.js'
+import { SAVE_MAX_BYTES, suggestName, writeGLB } from './shared/export.js'
 import { EXAMPLES } from './examples.js'
-import { collectParts as collectExportParts, renderPng } from './shared/export-three.js'
+import { collectParts as collectExportParts, exportPlacedMesh, renderPng } from './shared/export-three.js'
 import { initExportUi } from './shared/export-ui.js'
 import { runTask } from './shared/tools-run.js'
 import { initToolsUi } from './shared/tools-ui.js'
@@ -40,14 +40,21 @@ import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
 import { exportGlb } from './export-scene.js'
-import { compareNumbers, createCompareView, createPoseLink, createViewportProjection, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
+import { comparisonScale, compareNumbers, createCompareView, createPoseLink, createViewportProjection, planCompare, unionFit, unitCompare, worldSectionPlane } from './compare.js'
 import { initDeviation } from './deviation-ui.js'
-import { analyzeMesh } from './shared/mesh-tools.js'
+import { initPrintInspection } from './print-inspection-ui.js'
 import { readPackage } from './threemf.js'
+import { readFile } from './read-file.js'
+import { abortable, createDecodeQueue } from './decode-queue.js'
+import { assessLoad } from './load-budget.js'
+import { buildPartsListCsv } from './bom-csv.js'
+import { initMeshDiagnostics } from './mesh-diagnostics.js'
+import { collectCopy, writeCopyInWorker } from './export-copy.js'
+import { captureScene, invalidateSceneChecks as abortSceneChecks, sceneCheckSignal, visibleInScene } from './shared/scene-revision.js'
 import { readBlend, BlendError } from './blend.js'
 import { dropBadTriangles, fbxSettings, fbxUnitName, parseXyz, plyAsciiShortfall, zipNames } from './formats.js'
 import { parseGcode } from './gcode.js'
-import { findNeighbor, gltfExternalUris, gltfNeeds, gltfToGlb, glbBudget, readGlbJson, stripBasisu } from './gltf-pack.js'
+import { findNeighbor, gltfExternalUris, gltfNeeds, gltfSceneBudget, gltfToGlb, glbBudget, readGlbJson, stripBasisu } from './gltf-pack.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js'
@@ -156,7 +163,7 @@ controls.listenToKeyEvents(canvas) // arrow keys pan when the view has focus
 const cmpView = createCompareView({ THREE, OrbitControls, canvas: $('gl-b'), disposeObject, niceStep, source: () => scene, onChange: () => cmpLink.fromB() && requestRender() })
 const cmp = { linked: true, seq: 0 } // linked: both cameras move together; seq: a result of an older B load is dropped
 const cmpLink = createPoseLink({ camera, controls }, { get camera() { return cmpView.camera }, get controls() { return cmpView.controls } }, () => cmp.linked && cmpView.active && cmpView.hasModel && !cmpView.overlay)
-let bDecoding = null // a promise while B is being decoded: A's load waits for it (decoding shares the viewer's unit and notes variables)
+const decoder = createDecodeQueue(disposeObject, { allowRetiring: true })
 
 const spinRoot = new THREE.Group() // the studio's turntable turns this (it holds the model's root)
 spinRoot.name = 'spin'
@@ -299,8 +306,58 @@ const selObjs = new Set() // everything that is selected (meshes), kept by objec
 let selPrimary = null
 let partCard = null
 let overlapCard = null
+let meshDiagnostics = null
+let printInspection = null
+let fitValid = null
+function captureViewerScene(exportAttributes = false) {
+  const snapshot = captureScene(toolsAdapter)
+  const attributes = exportAttributes ? parts.map(({ obj }) => {
+    const geometry = obj.geometry
+    return [geometry, Object.entries(geometry.attributes).map(([name, attr]) => [name, attr, attr.data?.version ?? attr.version])]
+  }) : []
+  return () => {
+    try { snapshot.check() } catch { return false }
+    return attributes.every(([geometry, saved]) => Object.keys(geometry.attributes).length === saved.length &&
+      saved.every(([name, attr, version]) => geometry.getAttribute(name) === attr && (attr.data?.version ?? attr.version) === version))
+  }
+}
+function validateSceneMarks() {
+  if (fitValid && !fitValid()) {
+    fitValid = null
+    overlapCard?.invalidate()
+  }
+  meshDiagnostics?.validate()
+  printInspection?.validate()
+}
+function invalidateSceneChecks({ keepCheck = false } = {}) {
+  if (overlapCard) overlapCard.invalidate()
+  else abortSceneChecks(toolsAdapter)
+  fitValid = null
+  meshDiagnostics?.invalidate()
+  printInspection?.invalidate()
+  if (keepCheck) return
+  $('tl-check').hidden = true
+  if (model && checkInfo) {
+    checkInfo = null
+    buildStats(lastLoadMs)
+    if (cmpView.active) updateCompareHeads()
+  }
+}
 const selFrame = createSelectionBox(helpers, getComputedStyle(document.documentElement).getPropertyValue('--plugin').trim())
 let loadSeq = 0
+let aRead = new AbortController()
+function beginLoad() {
+  aRead.abort()
+  aRead = new AbortController()
+  cmp.cancel?.()
+  invalidateSceneChecks({ keepCheck: true })
+  invalidateExport()
+  pendingFile = null
+  pendingList = []
+  $('drop-gate').hidden = true
+  $('b-load-cancel').hidden = true
+  return ++loadSeq
+}
 let firstFrame = true // the camera is fitted once; reloads of a changed file keep the view
 let lastLoadMs = 0
 let loadSource = 'editor' // where the current file came from: 'editor' (Orca opened it), 'drop' or 'picker'
@@ -340,30 +397,54 @@ function disposeTexture(v) {
   if (v.image && v.image.close) v.image.close()
 }
 
-function disposeObject(root) {
+function disposeObject(root, otherScenes = [], keep = null) {
   const sm = root.userData && root.userData.splat
   if (sm && sm.mesh && typeof sm.mesh.dispose === 'function') sm.mesh.dispose() // a splat renderer object that was never shown
   if (sm) root.userData.splat = null
   const mats = new Set()
-  root.traverse((o) => {
-    if (o.geometry) o.geometry.dispose()
-    for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) mats.add(m)
+  const geos = new Set()
+  const tex = new Set()
+  const imagesKept = new Set()
+  const matsKept = new Set()
+  const geosKept = new Set()
+  const collect = (scene, geometries, materials, release) => scene.traverse((o) => {
+    if (release && o.isInstancedMesh) o.dispose()
+    if (o.geometry) geometries.add(o.geometry)
+    for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) if (m) materials.add(m)
   })
-  for (const m of mats) {
+  if (keep) collect(keep, geosKept, matsKept, false)
+  for (const scene of [root, ...otherScenes]) collect(scene, geos, mats, true)
+  const texturesOf = (m) => {
+    const found = []
     for (const k of Object.keys(m)) {
       const v = m[k]
-      if (v && v.isTexture) {
-        disposeTexture(v)
-      }
+      if (v?.isTexture) found.push(v)
     }
+    return found
+  }
+  const texturesKept = new Set([...matsKept].flatMap(texturesOf))
+  for (const v of texturesKept) if (v.image) imagesKept.add(v.image)
+  for (const m of mats) {
+    if (matsKept.has(m)) continue
+    for (const v of texturesOf(m)) tex.add(v)
     m.dispose()
+  }
+  for (const g of geos) if (!geosKept.has(g)) g.dispose()
+  for (const v of tex) {
+    if (texturesKept.has(v)) continue
+    if (imagesKept.has(v.image)) v.dispose()
+    else {
+      disposeTexture(v)
+      if (v.image) imagesKept.add(v.image)
+    }
   }
 }
 
 function disposeModel() {
-  overlapCard?.invalidate() // the overlaps were of the parts that go away
+  invalidateSceneChecks()
   deviation?.reset()
   setComparisonZoomFit(null)
+  cmp.unitA = ''
   if (chrome) chrome.resetMulti() // "Select several" is off again for the next file
   stopAnimation()
   measure.clearAll() // the measurements belong to the file
@@ -371,9 +452,12 @@ function disposeModel() {
   $('point-controls').hidden = true
   if (!model) return
   modelRoot.remove(model)
+  const geos = new Set()
   model.traverse((o) => {
-    if (o.geometry) o.geometry.dispose()
+    if (o.isInstancedMesh) o.dispose()
+    if (o.geometry) geos.add(o.geometry)
   })
+  for (const g of geos) g.dispose()
   const seen = new Set()
   for (const m of allMaterials) {
     for (const k of Object.keys(m)) {
@@ -800,60 +884,129 @@ const plain = (message) => Object.assign(new Error(message), { plain: true })
 // GLB and .gltf: a .gltf is first packed into a GLB in memory (buffers and pictures from data: URIs or from the files dropped with it), so one
 // loader path serves both. The Draco decoder is loaded only for a file that says it needs it.
 // `nb` is what came with a dropped .gltf: { files: Map from the path below the dropped folder (or just the name) to a File, dir, used }.
-async function decodeGltf(type, buf, text, nb, meta) {
+async function gltfPreflight(data, signal) {
+  signal.throwIfAborted()
+  let worker
+  let abort
+  try {
+    worker = new Worker(new URL('./gltf-preflight-worker.js', import.meta.url), { type: 'module' })
+    return await new Promise((resolve, reject) => {
+      abort = () => { worker.terminate(); reject(signal.reason) }
+      signal.addEventListener('abort', abort, { once: true })
+      if (signal.aborted) return abort()
+      worker.onmessage = ({ data }) => data.error ? reject(Object.assign(new Error(data.error.message), data.error)) : resolve(data)
+      worker.onerror = () => reject(plain(t('load_worker_failed')))
+      worker.onmessageerror = worker.onerror
+      const transfer = new Set([...(data.files?.values() || [])].map((bytes) => bytes.buffer))
+      worker.postMessage(data, [...transfer])
+    })
+  } finally {
+    if (abort) signal.removeEventListener('abort', abort)
+    worker?.terminate()
+  }
+}
+
+async function prepareGltf(type, buf, text, nb, meta) {
   let glb = buf
-  if (type === 'gltf') {
-    let json
+  let budget
+  let needs
+  let dropped = 0
+  const background = meta.inputBytes >= 4 * 1024 * 1024
+  const bundle = async (json, have, extra) => {
+    const max = HARD_MAX_BYTES - residentBytes()
     try {
-      json = JSON.parse((text !== undefined ? text : new TextDecoder().decode(buf)).replace(/^\uFEFF/, ''))
-    } catch {
-      throw plain(t('gltf_bad_json'))
-    }
-    const have = new Map()
-    const found = []
-    for (const e of gltfExternalUris(json)) {
-      const f = nb && findNeighbor(nb.files, nb.dir, e.uri)
-      if (f) found.push([e.uri, f])
-    }
-    const bytes = found.reduce((a, [, f]) => a + f.size, 0)
-    if (bytes > HARD_MAX_BYTES) throw plain(t('too_big', { size: fmtMB(bytes), max: fmtMB(HARD_MAX_BYTES) }))
-    for (const [uri, f] of found) {
-      have.set(uri, new Uint8Array(await f.arrayBuffer()))
-      nb.used++
-    }
-    try {
-      const r = gltfToGlb(json, (uri) => have.get(uri) || null)
-      glb = r.glb
-      if (r.missingImages.length) meta.notes.push(t('gltf_missing_images', { n: r.missingImages.length, list: r.missingImages.slice(0, 4).join(', ') }))
+      let missingImages
+      if (background || extra >= 4 * 1024 * 1024) {
+        ({ glb, budget, needs, missingImages, dropped } = await gltfPreflight({ type, buffer: json ? null : buf, text, json, files: have, maxBytes: max }, meta.signal))
+      } else if (json) {
+        ({ glb, missingImages } = gltfToGlb(json, (uri) => have.get(uri) || null, max))
+      }
+      if (missingImages?.length) meta.notes.push(t('gltf_missing_images', { n: missingImages.length, list: missingImages.slice(0, 4).join(', ') }))
     } catch (e) {
       if (e.message === 'gltf_missing_files') throw plain(t('gltf_missing_files', { n: e.missing.length, list: e.missing.slice(0, 4).join(', ') }))
       if (e.message === 'gltf_short_buffer') throw plain(t('gltf_short_buffer', { name: e.uri }))
-      if (e.message === 'gltf_too_big') throw plain(t('too_big', { size: fmtMB(e.bytes), max: fmtMB(2 ** 32 - 1) }))
+      if (e.message === 'gltf_too_big') {
+        requireFileBytes(e.bytes, HARD_MAX_BYTES - max, true)
+      }
+      if (e.message === 'gltf_scene_limit') throw plain(t('load_scene_limit'))
       throw e
     }
   }
-  const needs = gltfNeeds(readGlbJson(glb))
+  if (type === 'gltf') {
+    let json
+    let uris
+    try {
+      if (background) {
+        ({ uris } = await gltfPreflight({ stage: 'inspect', buffer: buf, text }, meta.signal))
+      } else {
+        try {
+          json = JSON.parse((text ?? new TextDecoder().decode(buf)).replace(/^\uFEFF/, ''))
+        } catch {
+          throw plain(t('gltf_bad_json'))
+        }
+        if (gltfSceneBudget(json).tooLarge) throw new Error('gltf_scene_limit')
+        uris = gltfExternalUris(json)
+      }
+    } catch (e) {
+      if (e.message === 'gltf_scene_limit') throw plain(t('load_scene_limit'))
+      if (e.message === 'gltf_bad_json') throw plain(t('gltf_bad_json'))
+      throw e
+    }
+    const have = new Map()
+    const found = []
+    for (const e of uris) {
+      const f = nb && findNeighbor(nb.files, nb.dir, e.uri)
+      if (f) found.push([e.uri, f])
+    }
+    const bytes = [...new Set(found.map(([, f]) => f))].reduce((a, f) => a + f.size, 0)
+    meta.neighborBytes = bytes
+    if (meta.reviewBytes && !(await meta.reviewBytes(bytes))) throw new DOMException('Cancelled', 'AbortError')
+    const content = new Map()
+    for (const [uri, f] of found) {
+      if (!content.has(f)) content.set(f, new Uint8Array(await readFile(f, meta.signal)))
+      have.set(uri, content.get(f))
+    }
+    if (nb) nb.used = content.size
+    await bundle(json, have, bytes)
+  } else if (background) await bundle(null, null, 0)
+  meta.signal.throwIfAborted()
+  budget ??= glbBudget(glb)
+  if (budget) {
+    if (budget.tooLarge) throw plain(t('load_scene_limit'))
+    const { geometryBytes, textureBytes, tris, points, images } = budget
+    meta.budget = { geometryBytes, textureBytes, tris, points, images: images.length }
+  }
+  meta.signal.throwIfAborted()
+  needs ??= gltfNeeds(readGlbJson(glb))
+  if (needs.ktx2) {
+    // The Basis decoder builds functions at run time, which the plugin frame forbids.
+    if (!background && (meta.neighborBytes ?? 0) < 4 * 1024 * 1024) ({ glb, dropped } = stripBasisu(glb))
+    if (dropped) meta.notes.push(t('ktx2_blocked', { n: dropped }))
+  }
+  return { glb, needs }
+}
+
+async function parseGltf({ glb, needs }, meta) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const done = []
   try {
     if (needs.draco) {
       const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js')
+      meta.signal.throwIfAborted()
       const d = new DRACOLoader()
       d.setDecoderPath('./vendor/addons/libs/draco/gltf/')
       loader.setDRACOLoader(d)
       done.push(() => d.dispose())
-    }
-    if (needs.ktx2) {
-      // the Basis decoder builds functions at run time, which Orca's plugin frames forbid: the model is shown without those textures
-      const r = stripBasisu(glb)
-      glb = r.glb
-      if (r.dropped) meta.notes.push(t('ktx2_blocked', { n: r.dropped })) // a texture with a PNG or JPEG fallback just uses that
     }
     return await new Promise((resolve, reject) =>
       loader.parse(
         glb,
         '',
         (g) => {
+          // Other glTF scenes can reference the same geometries and materials.
+          // Keep them available for disposal, without rendering them.
+          const unused = g.scenes.filter((scene) => scene !== g.scene)
+          if (unused.length) disposeObject(unused[0], unused.slice(1), g.scene)
           g.scene.userData.animations = g.animations || [] // travels with this decode, not in a global
           resolve(g.scene)
         },
@@ -866,7 +1019,16 @@ async function decodeGltf(type, buf, text, nb, meta) {
 }
 
 async function decodeBuffer(type, buf, text, nb, meta) {
-  if (type === 'glb' || type === 'gltf') return decodeGltf(type, buf, text, nb, meta)
+  let prepared
+  if (type === 'glb' || type === 'gltf') prepared = await prepareGltf(type, buf, text, nb, meta)
+  const bytes = Math.max(prepared?.glb.byteLength ?? 0, (meta.inputBytes ?? buf?.byteLength ?? text.length) + (meta.neighborBytes ?? 0))
+  const cost = { bytes, budget: meta.budget }
+  await reviewDecodeLoad(cost, meta.signal)
+  if (meta.budget && assessLoad(cost, []).action === 'warn') meta.notes.push(t('budget_note', budgetText(meta.budget)))
+  return decoder.run(() => prepared ? parseGltf(prepared, meta) : parseBuffer(type, buf, text, meta), meta.signal, meta.waiting, cost)
+}
+
+async function parseBuffer(type, buf, text, meta) {
   if (type === 'pcd') return decodePcd(buf)
   if (type === 'xyz') return decodeXyz(buf, text, meta)
   if (type === 'fbx') return decodeFbx(buf, meta)
@@ -931,6 +1093,12 @@ function collectParts(root) {
   return found
 }
 
+function objectBounds(object) {
+  const target = object.isInstancedMesh ? object : object.geometry
+  if (!target.boundingBox) target.computeBoundingBox()
+  return target.boundingBox
+}
+
 function gatherMaterials() {
   allMaterials = new Set([...shading.shared, ...shading.flatSet])
   for (const p of parts) if (p.fade) allMaterials.add(p.fade.mat)
@@ -972,42 +1140,47 @@ function reject(text) {
 // `text` is given for OBJ files that arrive as text: the string goes straight to the parser, without an encode/decode round trip.
 let curExt = '' // the type of the file shown
 let gcodeLayers = 0 // the number of layers of the G-code file shown
-async function load(type, buf, seq, text, nb) {
-  if (bDecoding) await bDecoding // limit peak memory to one active decoder
+async function load(type, buf, seq, text, nb, policy = {}) {
   if (seq !== loadSeq) return
-  const size = text !== undefined ? text.length : buf.byteLength // characters, which equals bytes for the ASCII that OBJ files are
+  const signal = aRead.signal
+  const size = policy.bytes ?? buf?.byteLength ?? text.length
   const info = { bytes: size, type, name: incoming.name }
-  const meta = { unit: unitFor(type), notes: [], layers: 0, progress: setMsg, cancelled: () => seq !== loadSeq }
-  if (type === 'usdz') {
-    // the notice says what the file holds: nearly every USDZ keeps its scene as binary USD (.usdc), which no library available here reads
-    const binaryUsd = zipNames(buf).some((n) => /\.usdc$/i.test(n))
-    const text = t(binaryUsd ? 'usdz_usdc' : 'usdz', { size: fmtMB(size) })
-    if (model) {
-      showStart(text, false) // a notice, the model stays
-      setStateAttr('ok')
-      return
-    }
-    fail(text, true)
-    $('msg').className = 'msg' // a notice, not an error
-    if (incoming.source !== 'editor') showStart(text, false)
-    setStateAttr('notice')
-    return
-  }
-  if (size === 0) return reject(t('empty'))
-  setMsg(t('loading', { type: type.toUpperCase(), size: fmtMB(size) }))
-  setStateAttr('loading')
-  await nextFrame()
-  if (seq !== loadSeq) return
-  if (type === 'glb') {
-    const b = glbBudget(buf)
-    if (b && (b.textureBytes > BUDGET_TEXTURE_BYTES || b.tris > BUDGET_TRIANGLES)) meta.notes.push(t('budget_note', { tex: fmtMB(b.textureBytes), n: b.images.length, tris: fmt(b.tris) }))
-  }
+  const progress = (text) => !signal.aborted && setMsg(text)
+  const resident = residentBytes()
+  const meta = { unit: unitFor(type), notes: [], layers: 0, inputBytes: size, progress, waiting: () => progress(t('load_wait_decode')), cancelled: () => signal.aborted, signal, ...policy }
+  setLoadCancel(seq)
   const t0 = performance.now()
   let obj
   try {
+    if (!policy.reviewed && !(await confirmFileBytes(size, resident, false, signal))) {
+      if (seq === loadSeq) endCancelledLoad()
+      return
+    }
+    signal.throwIfAborted()
+    if (type === 'usdz') {
+      // Nearly every USDZ keeps its scene as binary USD (.usdc), which the viewer cannot read.
+      const binaryUsd = zipNames(buf).some((n) => /\.usdc$/i.test(n))
+      const message = t(binaryUsd ? 'usdz_usdc' : 'usdz', { size: fmtMB(size) })
+      if (model) {
+        showStart(message, false)
+        setStateAttr('ok')
+        return
+      }
+      fail(message, true)
+      $('msg').className = 'msg'
+      if (incoming.source !== 'editor') showStart(message, false)
+      setStateAttr('notice')
+      return
+    }
+    if (size === 0) return reject(t('empty'))
+    setMsg(t('loading', { type: type.toUpperCase(), size: fmtMB(size) }))
+    setStateAttr('loading')
+    await nextFrame()
+    signal.throwIfAborted()
     obj = await decodeBuffer(type, buf, text, nb, meta)
   } catch (e) {
     if (seq !== loadSeq) return // a newer version of the file arrived meanwhile
+    if (signal.aborted || e?.name === 'AbortError') return endCancelledLoad()
     let why = e && e.message ? String(e.message).slice(0, 300) : String(e)
     if (!(e && e.plain)) {
       console.error(`${PLUGIN_NAME}: ${type} ${why}`) // the raw message stays in the log
@@ -1017,13 +1190,15 @@ async function load(type, buf, seq, text, nb) {
     if (e && e.plain) return reject(why)
     if (/DRACO/i.test(why)) why = t('glb_draco', { why })
     return reject(`${t('cannot_read', { type: type.toUpperCase(), size: fmtMB(size) })}\n${why}`)
+  } finally {
+    if (seq === loadSeq) $('b-load-cancel').hidden = true
   }
-  if (seq !== loadSeq) {
+  if (seq !== loadSeq || signal.aborted) {
     disposeObject(obj) // a newer version arrived while this one was decoding
     return
   }
   try {
-    finishLoad(obj, type, t0, info, meta)
+    return finishLoad(obj, type, t0, info, meta)
   } catch (e) {
     if (obj !== model) disposeObject(obj)
     let why = e && e.message ? String(e.message).slice(0, 300) : String(e)
@@ -1044,8 +1219,7 @@ function finishLoad(obj, type, t0, info, meta) {
   const bb = new THREE.Box3()
   obj.updateMatrixWorld(true)
   for (const p of probe) {
-    if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
-    bb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(p.obj.matrixWorld))
+    bb.union(objectBounds(p.obj).clone().applyMatrix4(p.obj.matrixWorld))
     if (p.obj.isSkinnedMesh) {
       // a damaged skin (joints that point at nodes that are not there) makes three.js throw when it draws the mesh: give the mesh the
       // bounds of its geometry instead, so a broken file shows its bind pose
@@ -1071,7 +1245,7 @@ function finishLoad(obj, type, t0, info, meta) {
   $('sec-axis').value = ''
   fileNotes = meta.notes
   unit = { assumed: false, ...(obj.userData.fileUnit || meta.unit) }
-  fileInfo = info
+  fileInfo = { ...info, bytes: info.bytes + (meta.neighborBytes || 0), budget: meta.budget }
   currentName = incoming.name
   loadSource = incoming.source
   model = obj
@@ -1095,15 +1269,12 @@ function finishLoad(obj, type, t0, info, meta) {
     camera.position.copy(prevView.pos)
     controls.target.copy(prevView.target)
     controls.update()
-  } else {
-    resetView()
-    firstFrame = false
   }
-  if (cmpView.active) compareAfterA(!prevView) // B stands next to the new A
+  refreshModelView({ refit: !prevView, reposition: true })
+  if (!prevView) firstFrame = false
   lastLoadMs = performance.now() - docStart
   heavy = parts.reduce((a, p) => a + (p.kind === 'points' ? p.verts / 4 : p.tris), 0) > 500_000
   applyMaterials() // a reload keeps "Color by part", shading and the section
-  updateClip()
   setupAnimation()
   applyTextureLimit()
   hideStart()
@@ -1126,10 +1297,12 @@ function finishLoad(obj, type, t0, info, meta) {
   if (partCard) partCard.invalidate()
   invalidateExport()
   requestRender()
+  return true
 }
 
 // ---------- orientation, bounds, helpers ----------
 function applyUp() {
+  invalidateSceneChecks()
   modelRoot.rotation.set(0, 0, 0)
   if (state.up === '-y') modelRoot.rotation.x = Math.PI
   else if (state.up === 'z') modelRoot.rotation.x = -Math.PI / 2
@@ -1145,16 +1318,14 @@ function fitBounds() {
   const fitParts = framed.length ? framed : parts // a file made only of backdrops frames them after all
   for (const p of fitParts) {
     p.obj.updateWorldMatrix(true, false)
-    const g = p.obj.geometry
-    if (!g.boundingBox) g.computeBoundingBox()
-    boundsBox.union(g.boundingBox.clone().applyMatrix4(p.obj.matrixWorld))
+    boundsBox.union(objectBounds(p.obj).clone().applyMatrix4(p.obj.matrixWorld))
   }
   boundsBox.getSize(size)
   boundsBox.getCenter(center)
   diag = Math.max(size.length(), 1e-6)
   const inv = modelRoot.matrixWorld.clone().invert()
   const fb = new THREE.Box3()
-  for (const p of fitParts) fb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(p.obj.matrixWorld)))
+  for (const p of fitParts) fb.union(objectBounds(p.obj).clone().applyMatrix4(inv.clone().multiply(p.obj.matrixWorld)))
   fb.getSize(fileSize)
 }
 
@@ -1232,7 +1403,8 @@ function checkRows() {
   if (!checkInfo) return []
   const u = unit.short
   const rows = [[t('row_watertight'), checkInfo.watertight ? t('yes') : t('no')]]
-  if (checkInfo.watertight && checkInfo.volume != null) rows.push([t('row_volume'), F.vol(checkInfo.volume, u)])
+  const volume = closedVolume(checkInfo)
+  if (volume !== null) rows.push([t('row_volume'), F.vol(volume, u)])
   if (checkInfo.area) rows.push([t('row_area'), F.area(checkInfo.area, u)])
   if (checkInfo.inverted) rows.push([t('row_normals'), t('val_inward')])
   return rows
@@ -1269,7 +1441,7 @@ function updateFilesCard() {
   }
 }
 function unitSource() {
-  return unit.assigned ? 'ui' : unit.assumed ? 'assumed' : unit.short ? 'file' : 'assumed'
+  return displayUnitSource(unit)
 }
 function updatePlyUnitHint() {
   const hint = $('ply-unit-confirm')
@@ -1302,13 +1474,17 @@ function buildStats(ms) {
   }
   $('stats-adv').hidden = $('stats-more').children.length === 0
   updateFilesCard()
-  if (chrome) chrome.view.setModel({ tris, points: isSplat ? 0 : pts, parts: curExt === 'gcode' ? 0 : parts.length, partsSrc: parts.some((p) => p.name) ? 'file' : 'derived', unit: unit.short, unitSrc: unitSource() }) // a toolpath's two parts and the points of a splat's reduced copy are the viewer's own: not shown as the file's
+  updateScaleBar({ tris, pts })
   const warn = [...fileNotes]
   if (tris > WARN_TRIS) warn.push(t('warn_big_mesh', { n: fmt(tris) }))
   if (pts > WARN_POINTS) warn.push(t('warn_many_points', { n: fmt(pts) }))
   const w = $('warn')
   w.hidden = warn.length === 0
   w.replaceChildren(...warn.map((text) => Object.assign(document.createElement('div'), { textContent: text })))
+}
+function updateScaleBar({ tris, pts } = summarizeParts(parts)) {
+  const shownUnit = cmpView.active && displayScale() !== null ? displayUnit(unit, cmp.unitA) : unit
+  chrome?.view.setModel({ tris, points: isSplat ? 0 : pts, parts: curExt === 'gcode' ? 0 : parts.length, partsSrc: parts.some((p) => p.name) ? 'file' : 'derived', unit: shownUnit.short, unitSrc: displayUnitSource(shownUnit) })
 }
 
 // ---------- the display buttons say what they do ----------
@@ -1468,9 +1644,10 @@ const tree = createPartTree({
     for (const k of rows[i].meshes) {
       parts[k].visible = on
       if (on) parts[k].sizeHidden = false // an explicit "show" wins over the size filter
-      parts[k].obj.visible = shownPart(parts[k])
+      parts[k].obj.visible = partEnabled(parts[k])
     }
     if (smallFilter) smallFilter.paint() // a tick can show a part the size filter hid: the note counts again
+    invalidateSceneChecks()
     invalidateExport()
     requestRender()
   },
@@ -1486,7 +1663,9 @@ const tree = createPartTree({
 
 // ---- the parts table and the small-parts filter (G-S1; part-bom-ui.js, the same in both viewers) ----
 // What the person sees: their own tick AND not hidden by the size filter (`sizeHidden` is separate, so the export keeps what `visible` says).
-const shownPart = (p) => p.visible && !p.sizeHidden
+const partEnabled = (p) => p.visible && !p.sizeHidden
+const shownPart = (p) => partEnabled(p) && visibleInScene(p.obj) && (!p.obj.isInstancedMesh || p.obj.count > 0)
+const meshExportVisible = (p) => p.visible && visibleInScene(p.sizeHidden ? p.obj.parent : p.obj)
 // The tree draws the effective state (a part hidden by size is dimmed and unticked like any hidden part).
 function treeView(p) {
   return (p._tv ??= { get visible() { return shownPart(p) }, get tris() { return p.tris }, get verts() { return p.verts }, get kind() { return p.kind } })
@@ -1495,23 +1674,56 @@ let bomFor = null // the parts array the lines were made for
 let bomLines = null
 let bomUi = null
 let smallFilter = null
+let invalidateBomCsv = () => {}
 const SIZED = new Set(['mesh', 'points']) // lines and G-code paths have no size here: the filter never hides them
 const bomBox = new THREE.Box3()
 const bomVec = new THREE.Vector3()
-function partExt(p) { // the box of the part as shown, parallel to the axes (the model viewer has no smallest box): longest edge first
-  if (!SIZED.has(p.kind)) return null
-  p.obj.updateWorldMatrix(true, false)
-  if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
-  bomBox.copy(p.obj.geometry.boundingBox).applyMatrix4(p.obj.matrixWorld)
+function boxExt(geometry, matrix) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox()
+  bomBox.copy(geometry.boundingBox).applyMatrix4(matrix)
   if (bomBox.isEmpty()) return null
   bomBox.getSize(bomVec)
   const e = [bomVec.x, bomVec.y, bomVec.z]
   return e.every(Number.isFinite) ? e.sort((a, b) => b - a) : null
 }
+function bomItem(p, ext, quantity = 1) {
+  return { path: p.path, name: p.name || p.label, tris: p.tris, verts: p.verts, ext, quantity }
+}
+function* bomSizes(p) {
+  if (!SIZED.has(p.kind)) {
+    yield null
+    return
+  }
+  p.obj.updateWorldMatrix(true, false)
+  const { obj } = p
+  if (!obj.isInstancedMesh) {
+    yield boxExt(obj.geometry, obj.matrixWorld)
+    return
+  }
+  const matrix = new THREE.Matrix4()
+  for (let i = 0; i < obj.count; i++) {
+    obj.getMatrixAt(i, matrix)
+    matrix.premultiply(obj.matrixWorld).setPosition(0, 0, 0) // dimensions are independent of placement
+    yield boxExt(obj.geometry, matrix)
+  }
+}
+function uniformBomSize(p, budget) {
+  let first = null
+  let key
+  for (const ext of bomSizes(p)) {
+    if (--budget.left < 0) return null
+    const next = JSON.stringify(ext?.map((n) => Math.round(n * 1e4) / 1e4) ?? null)
+    if (key !== undefined && key !== next) return null
+    key = next
+    first = ext
+  }
+  return first
+}
 function bomLinesNow() {
   if (bomFor !== parts || !bomLines) {
     bomFor = parts
-    bomLines = linesFromParts(parts.map((p) => ({ path: p.path, name: p.name || p.label, tris: p.tris, verts: p.verts, ext: partExt(p) })))
+    const budget = { left: 4096 }
+    bomLines = linesFromParts(parts.map((p) => bomItem(p, p.obj.isInstancedMesh ? uniformBomSize(p, budget) : bomSizes(p).next().value, p.obj.isInstancedMesh ? p.obj.count : 1)))
   }
   return bomLines
 }
@@ -1528,6 +1740,100 @@ function initBomUi() {
   if (!$('bom-host') || !$('small-host')) return
   const sizeText = (l) => (l.ext ? `${fmtLen(l.ext[0])} ${unit.short}${unit.assumed ? '*' : ''}` : '')
   bomUi = createBomTable({ t, fmt, host: $('bom-host'), getLines: () => (model ? bomLinesNow() : []), sizeText, selected: () => new Set(selectedIndices()), onSelect: (list, mode) => selectParts(list, true, mode) })
+  const exportRow = Object.assign(document.createElement('div'), { className: 'row wrap' })
+  const scope = Object.assign(document.createElement('select'), { id: 'bom-csv-scope' })
+  scope.setAttribute('aria-label', t('bom_csv_scope'))
+  scope.append(new Option(t('bom_csv_all'), 'all'), new Option(t('bom_csv_visible'), 'visible'))
+  const prepare = Object.assign(document.createElement('button'), { id: 'b-bom-csv', type: 'button', textContent: t('bom_csv_prepare') })
+  const cancel = Object.assign(document.createElement('button'), { id: 'b-bom-csv-cancel', type: 'button', hidden: true, textContent: t('cancel') })
+  const save = Object.assign(document.createElement('button'), { id: 'b-bom-csv-save', type: 'button', hidden: true, textContent: t('bom_csv_save') })
+  const status = Object.assign(document.createElement('p'), { className: 'hint', hidden: true })
+  status.setAttribute('role', 'status')
+  const note = Object.assign(document.createElement('p'), { className: 'hint', textContent: t('bom_csv_note') })
+  exportRow.append(scope, prepare, cancel, save)
+  $('bom-host').after(exportRow, status, note)
+  let csvJob = null
+  let savingCsv = false
+  const announce = (key = '') => {
+    status.hidden = !key
+    status.textContent = key ? t(key) : ''
+  }
+  invalidateBomCsv = () => {
+    csvJob = null
+    prepare.disabled = false
+    if (document.activeElement === cancel || document.activeElement === save) prepare.focus({ preventScroll: true })
+    cancel.hidden = save.hidden = true
+    announce()
+  }
+  scope.onchange = invalidateBomCsv
+  cancel.onclick = invalidateBomCsv
+  prepare.onclick = async () => {
+    if (!model) return
+    invalidateBomCsv()
+    const result = csvJob = { valid: captureViewerScene(true), name: suggestName(currentName, 'csv').replace(/\.csv$/, '-parts-list.csv') }
+    const retained = parts
+    const visibleOnly = scope.value === 'visible'
+    let checked = performance.now()
+    const check = (force = false) => {
+      if (csvJob !== result) throw new Error('cancelled')
+      if (!force && performance.now() - checked < 12) return
+      checked = performance.now()
+      if (!result.valid()) throw new Error('cancelled')
+    }
+    function* items() {
+      for (const p of retained) {
+        if (visibleOnly && !shownPart(p)) continue
+        if (p.path.reduce((n, item) => n + item.name.length + 3, 0) > 32768) throw new Error('csv_limit')
+        const path = p.path.map((g) => g.name).filter((name) => name && name.trim()).join(' / ')
+        for (const ext of bomSizes(p)) yield { path, name: p.name || p.label, tris: p.tris, verts: p.verts, ext }
+      }
+    }
+    prepare.disabled = true
+    cancel.hidden = false
+    cancel.focus({ preventScroll: true })
+    announce('bom_csv_working')
+    try {
+      const keys = ['ch_bom_col_path', 'ch_bom_col_name', 'ch_bom_col_count', 'bom_csv_length', 'bom_csv_width', 'bom_csv_height', 's_unit']
+      const csvUnit = unit.assumed ? t('bom_csv_assumed', { unit: unit.short }) : unit.short
+      const bytes = await buildPartsListCsv(items(), { locale, header: keys.map((k) => t(k)), unit: csvUnit }, {
+        check, pause: nextFrame, maxBytes: SAVE_MAX_BYTES,
+      })
+      check(true)
+      result.bytes = bytes
+      save.hidden = false
+      if (document.activeElement === cancel) save.focus({ preventScroll: true })
+      cancel.hidden = true
+      prepare.disabled = false
+      announce('bom_csv_ready')
+    } catch (error) {
+      if (csvJob !== result) return
+      invalidateBomCsv()
+      if (error?.message !== 'cancelled') announce(error?.message === 'csv_limit' ? 'bom_csv_limit' : 'bom_csv_failed')
+    }
+  }
+  save.onclick = async () => {
+    if (savingCsv) return
+    const ready = csvJob
+    if (!ready?.bytes || !ready.valid()) return invalidateBomCsv()
+    savingCsv = true
+    save.disabled = true
+    try {
+      const result = await saveBytes(ready.name, 'text/csv', ready.bytes)
+      if (csvJob !== ready) return
+      if (!ready.valid()) return invalidateBomCsv()
+      if (result?.status === 'saved') {
+        invalidateBomCsv()
+        announce('bom_csv_saved')
+      } else announce(result?.status === 'cancelled' ? 'bom_csv_ready' : 'bom_csv_save_retry')
+    } catch {
+      if (csvJob !== ready) return
+      if (!ready.valid()) return invalidateBomCsv()
+      announce('bom_csv_save_retry')
+    } finally {
+      savingCsv = false
+      save.disabled = false
+    }
+  }
   smallFilter = createSmallFilter({
     t,
     fmt: (v) => v.toLocaleString(locale === 'de' ? 'de-DE' : 'en-US', { maximumFractionDigits: 1 }),
@@ -1535,14 +1841,16 @@ function initBomUi() {
     sizes: () => (model ? sizesFromLines(bomLinesNow(), parts.length) : []),
     diagonal: () => diag,
     limitText: (v) => `${fmtLen(v)} ${unit.short}`,
-    exportNote: 'ch_small_export_mv',
+    exportNote: 'bom_size_export',
     hiddenNow: () => parts.reduce((a, p) => a + (p.sizeHidden ? 1 : 0), 0),
     apply: (hidden) => {
       parts.forEach((p, k) => {
         p.sizeHidden = hidden.has(k)
-        p.obj.visible = shownPart(p)
+        p.obj.visible = partEnabled(p)
       })
       if (parts.length >= 2) tree.updateVisibility()
+      invalidateSceneChecks()
+      invalidateExport()
       requestRender()
     }
   })
@@ -1569,9 +1877,10 @@ function setAllVisible(fn) {
   parts.forEach((p, i) => {
     p.visible = fn(p, i)
     if (p.visible) p.sizeHidden = false
-    p.obj.visible = shownPart(p)
+    p.obj.visible = partEnabled(p)
   })
   if (smallFilter) smallFilter.paint()
+  invalidateSceneChecks()
   invalidateExport()
   buildPartList()
   requestRender()
@@ -1653,8 +1962,7 @@ function selectionBoxOf(objs) {
   for (const p of parts) {
     if (!want.has(p.obj)) continue
     p.obj.updateWorldMatrix(true, false)
-    if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
-    box.union(p.obj.geometry.boundingBox.clone().applyMatrix4(p.obj.matrixWorld))
+    box.union(objectBounds(p.obj).clone().applyMatrix4(p.obj.matrixWorld))
   }
   return box
 }
@@ -1700,7 +2008,11 @@ const explode = createExplode({
   modelRoot,
   getModel: () => model,
   getParts: () => parts,
-  onBefore: (changed) => changed && deviation?.reset(),
+  onBefore: (changed) => {
+    if (!changed) return
+    deviation?.reset()
+    invalidateSceneChecks()
+  },
   onMoved: (f) => {
     // the measurements were taken on the parts where they were: while the parts are pulled apart they are hidden, not wrong
     if (f > 0) measure.cancelDraft()
@@ -1806,6 +2118,7 @@ function setupAnimation() {
 
 function selectClip(i) {
   if (!mixer) return
+  invalidateSceneChecks()
   mixer.stopAllAction()
   actions[i].reset().play()
   mixer.update(0) // the first pose, paused until Play
@@ -1827,6 +2140,7 @@ $('b-play').onclick = () => {
   playing = !playing
   $('b-play').textContent = t(playing ? 'anim_pause' : 'anim_play')
   if (playing) {
+    invalidateSceneChecks()
     lastFrameTime = performance.now()
     requestAnimationFrame(tick)
   }
@@ -1847,6 +2161,8 @@ function updateClip() {
     clipPlane3.set(new THREE.Vector3(...pl.normal), pl.constant)
   }
   deviation?.clip(c.axis && model ? [clipPlane3] : null)
+  meshDiagnostics?.setClip(c.axis && model ? clipPlane3 : null)
+  printInspection?.setClip(c.axis && model ? clipPlane3 : null)
   if (cmpView.active) cmpView.setClip(c.axis && model ? { normal: clipPlane3.normal.toArray(), constant: clipPlane3.constant } : null)
   syncLayerRow()
   applyMaterialFlags()
@@ -1880,7 +2196,8 @@ $('layer-travel').onchange = (e) => {
   const travel = parts.find((p) => p.label === t('gcode_part_travel'))
   if (!travel) return
   travel.visible = e.target.checked
-  travel.obj.visible = shownPart(travel)
+  travel.obj.visible = partEnabled(travel)
+  invalidateSceneChecks()
   invalidateExport()
   buildPartList()
   requestRender()
@@ -2052,26 +2369,32 @@ function flash(text) {
   }, 3500)
 }
 async function saveBytes(name, mime, bytes) {
+  if (bytes.byteLength > SAVE_MAX_BYTES) throw new Error(t('ex_verdict_toolarge'))
   const data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer
   return orca.host.call('files.saveAs', { suggestedName: name, mimeType: mime, data })
 }
 let exportUi = null
 let toolsUi = null
+let cancelMeshCopy = null
+const glbJobs = createDecodeQueue(() => {})
 const invalidateExport = () => {
+  invalidateBomCsv()
+  cancelMeshCopy?.()
   if (exportUi) exportUi.invalidate()
   if (studioUi) studioUi.studio.dirty() // parts shown, hidden or moved: the shadow is drawn again
 }
-function exportCounts(only) {
+function exportCounts(only, expanded = false) {
   let tris = 0
   let verts = 0
   let points = 0
   let textured = 0
   let pointParts = 0
   for (const p of parts) {
-    if (only && !p.visible) continue
+    if (only && !meshExportVisible(p)) continue
     if (p.kind === 'mesh') {
-      tris += p.tris
-      verts += p.verts
+      const copies = p.obj.isInstancedMesh && expanded ? p.obj.count : 1
+      tris += p.tris * copies
+      verts += p.verts * copies
     } else if (p.kind === 'points') {
       points += p.verts
       pointParts++
@@ -2083,17 +2406,62 @@ function exportCounts(only) {
   const texBytes = textures.reduce((acc, tx) => acc + (tx.image && tx.image.width ? textureBytes(tx.image.width, tx.image.height) : 0), 0)
   return { tris, verts, points, textured, pointParts, texBytes }
 }
-async function buildMeshCopy(fmt, { only, target, scale = 1 }) {
-  if (fmt === 'glb') {
-    gatherMaterials()
-    return exportGlb({ model, parts, modelRoot, visibleOnly: only, fileUp: state.up, target, textures, scale })
+async function buildMeshCopy(fmt, { only, target, scale = 1, isCancelled, setCancel }) {
+  const revision = sceneCheckSignal(toolsAdapter)
+  const valid = captureViewerScene(true)
+  const controller = new AbortController()
+  const { signal } = controller
+  const stop = () => controller.abort(new Error('cancelled'))
+  let checked = performance.now()
+  const stale = (force = false) => {
+    if (signal.aborted || revision.aborted || isCancelled?.()) return true
+    if (!force && performance.now() - checked < 12) return false
+    checked = performance.now()
+    return !valid()
   }
-  const { parts: ps } = collectExportParts(parts, modelRoot, { visibleOnly: only, fileUp: state.up, target })
-  if (['stl', '3mf'].includes(fmt) && !ps.some((p) => p.kind === 'mesh' && triangleCount(p) > 0)) throw new Error('none')
-  if (fmt === 'stl') return writeSTL(ps)
-  if (fmt === 'obj') return writeOBJ(ps)
-  if (fmt === 'ply') return writePLY(ps)
-  return write3MF(ps, { unit: unit.short })
+  const check = () => { if (stale()) stop(); signal.throwIfAborted() }
+  const finish = (bytes) => {
+    if (stale(true)) stop()
+    signal.throwIfAborted()
+    if (bytes.byteLength > SAVE_MAX_BYTES) throw new Error(t('ex_verdict_toolarge'))
+    return bytes
+  }
+  cancelMeshCopy = stop
+  setCancel?.(stop)
+  revision.addEventListener('abort', stop, { once: true })
+  try {
+    check()
+    if (fmt === 'glb') {
+      return finish(await glbJobs.run(() => exportGlb({
+        model, parts, visible: meshExportVisible, visibleOnly: only, fileUp: state.up, target, scale, check, maxBytes: SAVE_MAX_BYTES,
+      }), signal))
+    }
+    const chosen = only ? parts.filter(meshExportVisible) : parts
+    if (fmt === 'stl' || fmt === 'obj') {
+      return finish(await exportPlacedMesh(fmt, chosen, modelRoot, {
+        visibleOnly: false, fileUp: state.up, target, maxOutputBytes: SAVE_MAX_BYTES, isCancelled: () => stale(),
+      }))
+    }
+    const ps = await collectCopy(fmt, chosen, modelRoot, { visibleOnly: false, fileUp: state.up, target }, check)
+    if (stale(true)) stop()
+    return finish(await writeCopyInWorker(fmt, ps, unit.short, signal, t('export_worker_failed')))
+  } finally {
+    revision.removeEventListener('abort', stop)
+    if (cancelMeshCopy === stop) cancelMeshCopy = null
+    setCancel?.(null)
+  }
+}
+const exportLimits = new Map([
+  ['the placed geometry exceeds the output memory limit', 'ex_verdict_toolarge'],
+  ['the export exceeds the output memory limit', 'ex_verdict_toolarge'],
+  ['the expanded geometry exceeds the copy memory limit', 'export_geometry_limit'],
+  ['the placed geometry exceeds the export memory limit', 'export_geometry_limit'],
+  ['the source geometry exceeds the export snapshot memory limit', 'export_geometry_limit'],
+  ['a part name exceeds the export limit', 'export_name_limit'],
+])
+function showExportLimit(error) {
+  const key = exportLimits.get(error?.message)
+  throw key ? new Error(t(key)) : error
 }
 // "GLB, compressed": the plain GLB is written here (by GLTFExporter when there are textures, animations or skins, else straight from the
 // parts' arrays) and compressed in a worker.
@@ -2105,21 +2473,49 @@ async function buildCompressedCopy({ only, target, scale = 1, opts, onProgress, 
     return (m && m.map) || p.obj.isSkinnedMesh
   }) || ((model.userData && model.userData.animations) || []).length > 0
   const transfer = []
-  let payload
-  if (needsExporter) {
-    gatherMaterials()
-    const glb = await exportGlb({ model, parts, modelRoot, visibleOnly: only, fileUp: state.up, target, textures, scale })
-    transfer.push(glb.buffer)
-    payload = { glb, opts }
-  } else {
-    const { parts: ps } = collectExportParts(parts, modelRoot, { visibleOnly: only, fileUp: state.up, target, withNormals: true, scale })
-    for (const p of ps) for (const k of ['positions', 'indices', 'normals', 'colors']) if (p[k]) transfer.push(p[k].buffer)
-    payload = { parts: ps, opts }
+  const revision = sceneCheckSignal(toolsAdapter)
+  const controller = new AbortController()
+  const { signal } = controller
+  const valid = captureViewerScene(true)
+  let task
+  let checked = performance.now()
+  const cancel = () => {
+    controller.abort(new Error('cancelled'))
+    task?.cancel()
   }
-  if (isCancelled()) throw new Error('cancelled') // cancelled while the plain copy was being written
-  const task = runTask('compress', payload, { transfer, onProgress })
-  setCancel(() => task.cancel())
-  return task.promise
+  const check = (force = false) => {
+    if (revision.aborted || isCancelled?.()) cancel()
+    signal.throwIfAborted()
+    if (!force && performance.now() - checked < 12) return
+    checked = performance.now()
+    if (!valid()) cancel()
+    signal.throwIfAborted()
+  }
+  revision.addEventListener('abort', cancel, { once: true })
+  setCancel?.(cancel)
+  try {
+    let payload
+    if (needsExporter) {
+      const glb = await glbJobs.run(() => exportGlb({
+        model, parts, visible: meshExportVisible, visibleOnly: only, fileUp: state.up, target, scale, check,
+      }), signal)
+      transfer.push(glb.buffer)
+      payload = { glb, opts }
+    } else {
+      const chosen = only ? parts.filter(meshExportVisible) : parts
+      const { parts: ps } = collectExportParts(chosen, modelRoot, { visibleOnly: false, fileUp: state.up, target, withNormals: true, scale })
+      for (const p of ps) for (const k of ['positions', 'indices', 'normals', 'colors']) if (p[k]) transfer.push(p[k].buffer)
+      payload = { parts: ps, opts }
+    }
+    check(true)
+    task = runTask('compress', payload, { transfer, onProgress })
+    const result = await task.promise
+    check(true)
+    return result
+  } finally {
+    revision.removeEventListener('abort', cancel)
+    setCancel?.(null)
+  }
 }
 // "Copy details": the rows of the Details section as text.
 $('b-copy-details').onclick = () => {
@@ -2131,6 +2527,7 @@ $('b-copy-details').onclick = () => {
 $('b-shot').onclick = async () => {
   if (!model || glLost) return
   try {
+    validateSceneMarks()
     const r = await renderPng({ renderer, scene, camera, canvas, helpers, size: 0, transparent: false, overlay: measure })
     await saveBytes(suggestName(currentName, 'png'), 'image/png', r.bytes)
   } catch {
@@ -2264,11 +2661,9 @@ $('up').onchange = (e) => {
   applyUp()
   fitBounds()
   buildHelpers()
-  resetView()
-  updateClip()
+  refreshModelView({ reposition: true })
   clearMeasure()
   buildStats(lastLoadMs)
-  if (cmpView.active) compareAfterA(false)
   invalidateExport()
 }
 $('pt').oninput = (e) => {
@@ -2346,32 +2741,37 @@ console.warn(`${PLUGIN_NAME}-boot ${JSON.stringify({ surface: typeof orca.docume
 const sessionStore = createSessionStore()
 let keptMeta = null
 let keptNote = ''
-let pendingView = null
+let keptWrite = Promise.resolve()
+let keptRevision = 0
 function refreshKeep() {
   const text = keptMeta ? t('keep_note', { name: keptMeta.name, size: fmtMB(keptMeta.size) }) : keptNote
   $('keep-row').hidden = !text
   $('keep-text').textContent = text
 }
 sessionStore.info().then((i) => {
+  if (keptRevision) return
   if (i) keptMeta = i.meta
   refreshKeep()
 })
-async function rememberFile(name, bytes, type) {
-  keptNote = ''
-  const kept = await sessionStore.keep(name, bytes, type)
-  if (kept && !model) {
-    await sessionStore.forget() // the model was closed while this was being written: it must not come back
-    return
-  }
-  if (kept) keptMeta = { name, size: bytes.byteLength, type }
-  else {
-    keptMeta = null
-    if (bytes.byteLength > KEEP_MAX_BYTES) {
-      keptNote = t('keep_too_big', { size: fmtMB(bytes.byteLength) })
-      sessionStore.forget() // what was kept is not what is on screen any more
-    }
-  }
+function rememberFile(name, bytes, type, separateFiles = false) {
+  const revision = ++keptRevision
+  clearTimeout(viewTimer)
+  keptMeta = null
+  const tooBig = bytes?.byteLength > KEEP_MAX_BYTES
+  keptNote = separateFiles ? t('keep_gltf_neighbors') : tooBig ? t('keep_too_big', { size: fmtMB(bytes.byteLength) }) : ''
   refreshKeep()
+  keptWrite = keptWrite.then(async () => {
+    if (revision !== keptRevision) return
+    await sessionStore.forget()
+    if (!bytes || tooBig || separateFiles || revision !== keptRevision) return
+    const kept = await sessionStore.keep(name, bytes, type)
+    if (kept && revision === keptRevision) {
+      keptMeta = { name, size: bytes.byteLength, type }
+      refreshKeep()
+      scheduleViewSave()
+    }
+  })
+  return keptWrite
 }
 let viewTimer = 0
 function viewState() {
@@ -2422,24 +2822,34 @@ let restoreTried = false
 async function startOrRestore() {
   if (restoreTried || model) return model ? undefined : showStart()
   restoreTried = true
-  const rec = await sessionStore.load()
+  const before = loadSeq
+  const { signal } = aRead
+  setLoadCancel(before)
+  let rec
+  try {
+    rec = await abortable(sessionStore.load(), signal)
+  } catch (error) {
+    if (!signal.aborted && before === loadSeq) return reject(t('read_failed', { why: String(error?.message || error) }))
+    return
+  } finally {
+    if (before === loadSeq) $('b-load-cancel').hidden = true
+  }
+  if (before !== loadSeq || signal.aborted) return
   if (!rec || model || incoming.source !== 'editor') {
     if (!model) showStart()
     return
   }
-  const seq = ++loadSeq
+  const seq = beginLoad()
   docStart = performance.now()
   hideStart()
   setMsg(t('loading', { type: extOf(rec.meta.name).toUpperCase(), size: fmtMB(rec.meta.size) }))
   setStateAttr('loading')
   incoming = { name: rec.meta.name, source: 'restore' }
-  pendingView = rec.view
-  await load(extOf(rec.meta.name), rec.bytes, seq)
-  if (seq === loadSeq && model) {
-    applyView(pendingView)
+  const loaded = await load(rec.meta.type || extOf(rec.meta.name), rec.bytes, seq)
+  if (seq === loadSeq && loaded) {
+    applyView(rec.view)
     flash(t('keep_restored', { name: rec.meta.name }))
   }
-  pendingView = null
 }
 controls.addEventListener('end', scheduleViewSave)
 window.addEventListener('pagehide', () => keptMeta && model && sessionStore.keepView(viewState()))
@@ -2453,7 +2863,7 @@ function hasUnexportedChanges() {
   return !!((toolsUi && toolsUi.hasChanges()) || state.clip.axis || measure.count() > 0 || explode.factor() > 0)
 }
 async function closeModel() {
-  loadSeq++ // a file that is still being read is dropped
+  beginLoad()
   endCompare() // closing the file closes the comparison and gives B back
   pendingFile = null // and a "load anyway?" question is void
   pendingList = []
@@ -2485,14 +2895,7 @@ async function closeModel() {
   firstFrame = true // the next model is fitted, not shown from the camera of this one
   showStart()
   requestRender()
-  try {
-    await sessionStore.forget()
-  } catch {
-    // the start page is up all the same
-  }
-  keptMeta = null
-  keptNote = ''
-  refreshKeep()
+  await rememberFile()
 }
 $('b-close').onclick = async () => {
   if (!model) return
@@ -2504,7 +2907,7 @@ $('b-close').onclick = async () => {
 // ---------- document ----------
 const TEXT_TYPES = ['obj', 'gltf', 'xyz', 'gcode', 'ply', 'stl', 'pcd', 'fbx']
 function onDocument(d) {
-  const seq = ++loadSeq
+  const seq = beginLoad()
   docStart = performance.now()
   incoming = { name: '', source: 'editor' }
   const c = d.content
@@ -2518,10 +2921,41 @@ function onDocument(d) {
     const declared = String(d.fileType || '').replace(/^\./, '').toLowerCase()
     const type = TEXT_TYPES.includes(declared) ? declared : sniffTextFormat(c.text) // the type Orca names, when it names one we read as text
     if (['ply', 'stl', 'pcd', 'fbx'].includes(type) && (c.text.slice(0, 8192).match(/\uFFFD/g) || []).length >= 8) return reject(t('binary_as_text')) // a binary file that reached the text editor: decoding it as text has broken it, and what would be drawn is nonsense
-    if (['obj', 'gltf', 'xyz', 'gcode'].includes(type)) load(type, null, seq, c.text)
-    else load(type, new TextEncoder().encode(c.text).buffer, seq) // PLY and STL loaders take bytes
+    void loadDocumentText(type, c.text, seq)
   } else {
     reject(t('as_text'))
+  }
+}
+async function loadDocumentText(type, text, seq) {
+  const { signal } = aRead
+  setLoadCancel(seq)
+  try {
+    const resident = residentBytes()
+    requireFileBytes(text.length, resident) // a UTF-8 string needs at least this many bytes
+    const encoder = new TextEncoder()
+    let bytes = 0
+    for (let i = 0; i < text.length;) {
+      let end = Math.min(text.length, i + 32768)
+      const last = text.charCodeAt(end - 1)
+      if (end < text.length && last >= 0xd800 && last <= 0xdbff) end++
+      bytes += encoder.encode(text.slice(i, end)).length
+      requireFileBytes(bytes, resident)
+      i = end
+      if (i < text.length && i % (32768 * 16) < 32768) await nextFrame()
+      signal.throwIfAborted()
+    }
+    if (!(await confirmFileBytes(bytes, resident, false, signal))) {
+      if (seq === loadSeq) endCancelledLoad()
+      return
+    }
+    await decoder.wait(signal, () => setMsg(t('load_wait_decode')))
+    signal.throwIfAborted()
+    const direct = ['obj', 'gltf', 'xyz', 'gcode'].includes(type)
+    await load(type, direct ? null : encoder.encode(text).buffer, seq, direct ? text : undefined, undefined, { reviewed: true, bytes })
+  } catch (e) {
+    if (seq === loadSeq && !signal.aborted) reject(String(e?.message || e))
+  } finally {
+    if (seq === loadSeq) $('b-load-cancel').hidden = true
   }
 }
 
@@ -2531,9 +2965,67 @@ const FORMAT_LIST = SUPPORTED_EXT.map((e) => '.' + e).join(' ')
 let pendingFile = null // a big file waiting for "Load anyway"
 let pendingList = [] // everything that was dropped with it (a .gltf needs its neighbours again)
 const approved = new WeakSet() // files the person said "Load anyway" to: no second question about their size or cost
-// What a GLB may cost before the person is asked: the GPU memory of its pictures (estimated from their headers) and its triangles.
-const BUDGET_TEXTURE_BYTES = 1.5e9
-const BUDGET_TRIANGLES = 20e6
+async function confirmLoad(options, signal) {
+  signal.throwIfAborted()
+  if (confirmOpen()) return false
+  const answer = askConfirm({ ...options, signal })
+  const cancel = $('confirm')?.querySelector('.confirm-buttons button:last-child')
+  const abort = () => cancel?.click()
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await answer && !signal.aborted
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+function budgetText(budget) {
+  return { geo: fmtMB(budget.geometryBytes), tex: fmtMB(budget.textureBytes), n: fmt(budget.images), tris: fmt(budget.tris), points: fmt(budget.points) }
+}
+function residentLoads() {
+  return [model ? fileInfo : null, cmpView.info(), ...decoder.retainedCosts].filter(Boolean)
+}
+async function reviewDecodeLoad(cost, signal) {
+  const resident = residentLoads()
+  requireFileBytes(cost.bytes, resident.reduce((n, file) => n + file.bytes, 0), true)
+  const { action, total, residentCount, geometryLimit } = assessLoad(cost, resident)
+  if (action === 'refuse') throw plain(t('load_geometry_limit', { geo: fmtMB(total.geometryBytes), max: fmtMB(geometryLimit) }))
+  if (action === 'warn') {
+    const key = residentCount ? 'load_budget_combined' : 'budget_gate'
+    const text = t(key, { ...budgetText(total), bytes: fmtMB(total.bytes), resident: fmt(residentCount) })
+    if (!(await confirmLoad({ title: t('load_budget_title'), text, confirmLabel: t('load_anyway'), cancelLabel: t('cancel') }, signal))) {
+      throw new DOMException('Cancelled', 'AbortError')
+    }
+  }
+}
+function residentBytes() {
+  return residentLoads().reduce((n, file) => n + file.bytes, 0)
+}
+function requireFileBytes(bytes, otherBytes, approved = false) {
+  const plan = planCompare({ aBytes: otherBytes, bBytes: bytes, limits: { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, approved })
+  if (plan.action === 'toobig') throw plain(t('too_big', { size: fmtMB(bytes), max: fmtMB(HARD_MAX_BYTES) }))
+  if (plan.action === 'toobig_sum') throw plain(t('load_replace_budget', { size: fmtMB(bytes), resident: fmtMB(otherBytes), max: fmtMB(HARD_MAX_BYTES) }))
+  return plan
+}
+function confirmFileBytes(bytes, otherBytes, wasApproved, signal) {
+  const plan = requireFileBytes(bytes, otherBytes, wasApproved)
+  return plan.action !== 'gate' || confirmLoad({ title: t('load_budget_title'), text: t('big_gate', { size: fmtMB(plan.total) }), confirmLabel: t('load_anyway'), cancelLabel: t('cancel') }, signal)
+}
+function setLoadCancel(seq) {
+  const controller = aRead
+  $('b-load-cancel').onclick = () => {
+    controller.abort()
+    if (seq === loadSeq) endCancelledLoad()
+  }
+  $('b-load-cancel').hidden = false
+}
+function endCancelledLoad() {
+  $('b-load-cancel').hidden = true
+  if (model) {
+    hideMsg()
+    setStateAttr('ok')
+  }
+  else showStart()
+}
 const GCODE_MAX_SEGMENTS = 4_000_000 // about 100 MB of arrays with colors
 let dragDepth = 0
 let dropWasShown = false
@@ -2556,6 +3048,7 @@ function showStart(note, isErr) {
 }
 function hideStart() {
   pendingFile = null
+  pendingList = []
   $('drop').hidden = true
   $('drop').classList.remove('over')
   showLoadNotice($('drop-note'), '')
@@ -2569,7 +3062,7 @@ for (const b of document.querySelectorAll('#drop button[data-example]')) {
   b.onclick = () => {
     const key = b.dataset.example
     const bytes = writeGLB(EXAMPLES[key]())
-    const seq = ++loadSeq
+    const seq = beginLoad()
     docStart = performance.now()
     incoming = { name: `example-${key}.glb`, source: 'example' }
     hideStart()
@@ -2605,60 +3098,46 @@ function setMsgProgress(file, fraction) {
   if ($('msg-text').textContent !== text) $('msg-text').textContent = text
   $('b-load-cancel').hidden = false
 }
-// Reads a file into one ArrayBuffer; a file over 4 MB comes in pieces with progress. isStopped() ends it early (then the result is not used).
-async function readFile(file, onProgress, handle, isStopped) {
-  if (file.size < 4 * 1024 * 1024 || typeof file.stream !== 'function') return file.arrayBuffer()
-  const out = new Uint8Array(file.size)
-  const reader = file.stream().getReader()
-  handle.cancel = () => reader.cancel().catch(() => {})
-  let got = 0
-  onProgress(0)
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    out.set(value, got)
-    got += value.length
-    onProgress(got / file.size)
-    if (isStopped()) {
-      reader.cancel().catch(() => {})
-      return out.buffer // the caller does not use it
-    }
-  }
-  if (got !== file.size) throw new Error(`the file ended after ${got} of ${file.size} bytes`) // it changed while it was read
-  return out.buffer
-}
-
 // Where a dropped file lies below the dropped folder ('' keys are not used: a single file is just its name).
 const filePaths = new WeakMap()
 const pathOf = (f) => filePaths.get(f) || f.webkitRelativePath || f.name
 const MAX_DROPPED_FILES = 5000
 // A dropped folder is read through its directory entries (taken while the drop event runs); every file remembers its path.
-async function filesFromEntries(entries) {
+async function filesFromEntries(entries, signal) {
   const out = []
   let truncated = false
   // level by level, so the files at the top of the folder are read first and a limit cuts off the deepest ones
   let level = entries.map((en) => [en, en.name])
+  let visited = 0
   for (let depth = 0; level.length && depth <= 12; depth++) {
     const next = []
     for (const [en, path] of level) {
+      signal.throwIfAborted()
+      if (++visited > MAX_DROPPED_FILES) {
+        out.truncated = true
+        return out
+      }
       try {
         if (en.isFile) {
-          if (out.length >= MAX_DROPPED_FILES) {
-            truncated = true
-            continue
-          }
-          const f = await new Promise((ok, no) => en.file(ok, no))
+          const f = await abortable(new Promise((ok, no) => en.file(ok, no)), signal)
           filePaths.set(f, path)
           out.push(f)
         } else if (en.isDirectory) {
           const reader = en.createReader()
           for (;;) {
-            const batch = await new Promise((ok, no) => reader.readEntries(ok, no))
+            const batch = await abortable(new Promise((ok, no) => reader.readEntries(ok, no)), signal)
             if (!batch.length) break
+            if (next.length + batch.length > MAX_DROPPED_FILES) {
+              const room = MAX_DROPPED_FILES - next.length
+              for (const child of batch.slice(0, room)) next.push([child, `${path}/${child.name}`])
+              truncated = true
+              break
+            }
             for (const child of batch) next.push([child, `${path}/${child.name}`])
           }
         }
       } catch {
+        signal.throwIfAborted()
         // a file that cannot be read (a dangling link, no permission) is left out; the others still open
       }
     }
@@ -2672,77 +3151,61 @@ async function filesFromEntries(entries) {
 async function openFiles(fileList, source) {
   // shallow files first, so a folder with models in sub-folders opens the one at the top
   const sorted = Array.from(fileList || []).sort((a, b) => pathOf(a).split('/').length - pathOf(b).split('/').length)
-  const plan = planOpen(pickFile(sorted, SUPPORTED_EXT), { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, (f) => approved.has(f), extOf)
+  const plan = planOpen(pickFile(sorted, SUPPORTED_EXT), { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, () => true, extOf)
   if (plan.action === 'nothing') return showStart(t('drop_nothing'), true)
   if (plan.action === 'unsupported') return showStart(['step', 'stp'].includes(plan.ext) ? t('unsupported_step', { ext: plan.ext }) : t('unsupported_file', { ext: plan.ext || '?', list: FORMAT_LIST }), true)
   if (plan.action === 'toobig') return showStart(t('too_big', { size: fmtMB(plan.file.size), max: fmtMB(HARD_MAX_BYTES) }), true)
   const { file } = plan
   let ignored = plan.ignored
-  if (plan.action === 'gate') {
+  const seq = beginLoad()
+  const controller = aRead
+  const resident = residentBytes()
+  let gate
+  try {
+    gate = requireFileBytes(file.size, resident, approved.has(file))
+  } catch (e) {
+    return reject(e.message)
+  }
+  if (gate.action === 'gate') {
+    if (model) setStateAttr('ok')
     pendingFile = file
     pendingList = sorted
     showStart()
-    $('drop-gate-text').textContent = t('big_gate', { size: fmtMB(file.size) })
+    $('drop-gate-text').textContent = t('big_gate', { size: fmtMB(gate.total) })
     $('drop-gate').hidden = false
     return
   }
   hideStart() // the file is accepted: the loading message and any result are visible, the start card is not in the way
-  const seq = ++loadSeq
   docStart = performance.now()
   setMsg(t('loading', { type: extOf(file.name).toUpperCase(), size: fmtMB(file.size) }))
   setStateAttr('loading')
-  // A big file is read in pieces: the message shows how far it is, and Cancel stops reading (decoding a file that is in memory cannot be stopped).
-  let buf
-  let cancelled = false
-  const reading = { cancel: null }
-  $('b-load-cancel').onclick = () => {
-    cancelled = true
-    if (reading.cancel) reading.cancel()
-  }
+  setLoadCancel(seq)
   try {
-    buf = await readFile(file, (f) => seq === loadSeq && setMsgProgress(file, f), reading, () => cancelled || seq !== loadSeq)
-    if (seq === loadSeq) $('b-load-cancel').hidden = true // not the button of a newer read
-    if (cancelled) {
-      // nothing was changed: the model that was on screen stays
-      if (seq === loadSeq) {
-        if (model) hideMsg()
-        else showStart()
-      }
-      return
-    }
+    await decoder.wait(controller.signal, () => setMsg(t('load_wait_decode')))
+    const buf = await readFile(file, controller.signal, (f) => seq === loadSeq && setMsgProgress(file, f))
+    if (seq !== loadSeq) return
+    incoming = { name: file.name, source }
+    const kind = extOf(file.name)
+    const here = pathOf(file)
+    const nb = { files: new Map(), dir: here.includes('/') ? here.slice(0, here.lastIndexOf('/')) : '', used: 0 }
+    if (kind === 'gltf') for (const f of sorted) if (f !== file) nb.files.set(pathOf(f), f)
+    const opened = await load(kind, buf, seq, undefined, nb, {
+      reviewed: true,
+      reviewBytes: (extra) => !extra || confirmFileBytes(file.size + extra, resident, false, controller.signal),
+    })
+    if (!opened || seq !== loadSeq || controller.signal.aborted) return
+    ignored = Math.max(0, ignored - nb.used)
+    const separateFiles = kind === 'gltf' && nb.used > 0
+    void rememberFile(file.name, separateFiles ? null : buf, kind, separateFiles)
+    if (ignored > 0) flash(t('drop_more', { n: ignored }))
   } catch (e) {
-    if (seq === loadSeq) $('b-load-cancel').hidden = true
-    if (seq === loadSeq) {
+    if (seq === loadSeq && !controller.signal.aborted && e?.name !== 'AbortError') {
       incoming = { name: file.name, source }
       reject(t('read_failed', { why: String((e && e.message) || e).slice(0, 200) }))
     }
-    return
+  } finally {
+    if (seq === loadSeq) $('b-load-cancel').hidden = true
   }
-  if (seq !== loadSeq) return // another file was opened while this one was being read
-  if (extOf(file.name) === 'glb' && !approved.has(file)) {
-    // the header says what opening it will cost: ask before the pictures are decoded, not after the tab has run out of memory
-    const b = glbBudget(buf)
-    if (b && (b.textureBytes > BUDGET_TEXTURE_BYTES || b.tris > BUDGET_TRIANGLES)) {
-      pendingFile = file
-      pendingList = sorted
-      showStart()
-      if (model) setStateAttr('ok') // the model on screen is still what is shown
-      $('drop-gate-text').textContent = t('budget_gate', { tex: fmtMB(b.textureBytes), n: b.images.length, tris: fmt(b.tris) })
-      $('drop-gate').hidden = false
-      return
-    }
-  }
-  incoming = { name: file.name, source }
-  // a .gltf finds its separate files among the others that came with it
-  const kind = extOf(file.name)
-  const here = pathOf(file)
-  const nb = { files: new Map(), dir: here.includes('/') ? here.slice(0, here.lastIndexOf('/')) : '', used: 0 }
-  if (kind === 'gltf') for (const f of sorted) if (f !== file) nb.files.set(pathOf(f), f)
-  await load(kind, buf, seq, undefined, nb)
-  const separateFiles = kind === 'gltf' && nb.used > 0 // the kept copy is the file alone: a .gltf with separate files could not be shown again from it
-  if (kind === 'gltf') ignored = Math.max(0, ignored - nb.used)
-  if (seq === loadSeq && model && currentName === file.name && !separateFiles) rememberFile(file.name, buf, extOf(file.name)) // so it is still here when the panel is shown again
-  if (ignored > 0 && seq === loadSeq && model) flash(t('drop_more', { n: ignored }))
 }
 
 const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')
@@ -2795,10 +3258,21 @@ window.addEventListener('drop', (e) => {
   const files = Array.from(e.dataTransfer.files)
   const entries = Array.from(e.dataTransfer.items || []).map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean)
   if (entries.some((en) => en.isDirectory)) {
+    const seq = beginLoad()
+    const { signal } = aRead
+    setLoadCancel(seq)
     setMsg(t('reading_folder'))
-    filesFromEntries(entries).then(
-      (list) => openFiles(list, 'drop').then(() => list.truncated && model && flash(t('folder_truncated', { n: MAX_DROPPED_FILES }))),
-      () => openFiles(files, 'drop')
+    filesFromEntries(entries, signal).then(
+      (list) => {
+        if (seq !== loadSeq || signal.aborted) return
+        $('b-load-cancel').hidden = true
+        return openFiles(list, 'drop').then(() => list.truncated && model && flash(t('folder_truncated', { n: MAX_DROPPED_FILES })))
+      },
+      () => {
+        if (seq !== loadSeq || signal.aborted) return
+        $('b-load-cancel').hidden = true
+        return openFiles(files, 'drop')
+      }
     )
   } else openFiles(files, 'drop')
 })
@@ -2847,17 +3321,36 @@ function cmpSizeText(size, u) {
   const measured = `${values} ${u.short}`
   return u.assigned ? `${measured} (${t('unit_assigned')})` : measured
 }
+function displayUnit(fileUnit, choice) {
+  return choice && fileUnit.assumed ? { short: choice, assigned: true } : fileUnit
+}
+function displayUnitSource(fileUnit) {
+  return fileUnit.assigned ? 'ui' : fileUnit.assumed || !fileUnit.short ? 'assumed' : 'file'
+}
+function displayScale() {
+  const b = cmpView.info()
+  return b && $('cmp-physical').checked ? comparisonScale(displayUnit(unit, cmp.unitA), displayUnit(b.unit, cmp.unitB), UNIT_METERS) : null
+}
 function updateCompareHeads() {
   const b = cmpView.info()
   const aHas = !!model
   const a = aHas ? { name: currentName || t('cmp_unnamed'), type: fileInfo.type, size: [fileSize.x, fileSize.y, fileSize.z], unit } : null
-  $('cmp-a').textContent = a ? t('cmp_head', { side: 'A', name: a.name, type: String(a.type).toUpperCase(), size: cmpSizeText(a.size, a.unit) }) : t('cmp_a_empty')
-  $('cmp-b').textContent = b ? t('cmp_head', { side: 'B', name: b.name || t('cmp_unnamed'), type: String(b.type).toUpperCase(), size: cmpSizeText(b.size, b.unit) }) : t('cmp_b_empty')
-  const u = aHas && b ? unitCompare(unit, b.unit) : null
+  const scale = displayScale()
+  const aUnit = a && displayUnit(a.unit, cmp.unitA)
+  const bUnit = b && displayUnit(b.unit, cmp.unitB)
+  $('cmp-a').textContent = a ? t('cmp_head', { side: 'A', name: a.name, type: String(a.type).toUpperCase(), size: cmpSizeText(a.size, aUnit) }) : t('cmp_a_empty')
+  $('cmp-b').textContent = b ? t('cmp_head', { side: 'B', name: b.name || t('cmp_unnamed'), type: String(b.type).toUpperCase(), size: cmpSizeText(b.size, bUnit) }) : t('cmp_b_empty')
+  const u = aHas && b ? unitCompare(aUnit, bUnit) : null
   const note = $('cmp-units')
-  note.hidden = !u || !(u.differ || u.assumed)
-  note.textContent = u?.assumed ? t('cmp_units_assumed') : u?.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : ''
-  for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', !!u && !u.assumed && u.differ)
+  const physical = $('cmp-physical').checked
+  note.hidden = !u || !(physical || u.differ || u.assumed)
+  note.textContent = physical ? t(scale === null ? 'cmp_physical_unconfirmed' : 'cmp_physical_active', { unit: u?.a }) : u?.assumed ? t('cmp_units_assumed') : u?.differ ? t('cmp_units_differ', { a: u.a, b: u.b }) : ''
+  for (const el of [$('cmp-a'), $('cmp-b')]) el.classList.toggle('warn', scale === null && !!u && !u.assumed && u.differ)
+  $('cmp-unit-a-row').hidden = !(b && a?.unit.assumed)
+  $('cmp-unit-b-row').hidden = !b?.unit.assumed
+  $('cmp-unit-a').value = cmp.unitA || ''
+  $('cmp-unit-b').value = cmp.unitB || ''
+  updateScaleBar()
   $('cmp-close-b').hidden = !b
   $('cmp-btools').hidden = !b
   if (!b && cmpView.overlay) setOverlay(false)
@@ -2866,49 +3359,57 @@ function updateCompareHeads() {
   $('cmp-legend').title = t('cmp_overlay_note') // the limits (origin, unit) stay in reach
   $('cmp-btools').title = t('cmp_section_note')
   $('cmp-open').textContent = t(b ? 'cmp_replace_b' : 'cmp_choose_b')
-  updateCompareNumbers(u)
+  updateCompareNumbers(u, scale)
   deviation?.refresh()
   resize()
 }
 const CMP_ROW_TEXT = { tris: 'cmp_n_tris', parts: 'cmp_n_parts', size_x: 'cmp_n_size_x', size_y: 'cmp_n_size_y', size_z: 'cmp_n_size_z', volume: 'cmp_n_volume' }
 const CMP_NUM_MAX_TRIS = 500000 // the volume of a file is only worked out up to this many triangles (as for A's own check)
 // The volume of B in its own units: the sum over its mesh parts, only when every part is a closed mesh (else null: the row is left out, never 0).
-function measureBVolume(obj, tris) {
-  if (tris > CMP_NUM_MAX_TRIS) return null
-  obj.updateMatrixWorld(true)
-  let total = 0
-  let n = 0
-  let ok = true
-  const v = new THREE.Vector3()
-  obj.traverse((o) => {
-    if (!ok || !o.isMesh || !o.geometry) return
-    const pa = o.geometry.getAttribute('position')
-    if (!pa) return
-    if (o.isInstancedMesh && o.count !== 1) { ok = false; return } // drawn several times: not worked out here
-    const pos = new Float32Array(pa.count * 3)
-    for (let i = 0; i < pa.count; i++) {
-      v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld)
-      pos[3 * i] = v.x
-      pos[3 * i + 1] = v.y
-      pos[3 * i + 2] = v.z
+async function measureBVolume(obj, probe, tris, retries = 2) {
+  if (tris > CMP_NUM_MAX_TRIS || !tris || probe.some((p) => p.obj.isSkinnedMesh || Object.keys(p.obj.geometry.morphAttributes || {}).length)) return
+  try {
+    await nextFrame()
+    if (cmpView.model !== obj) return
+    const { results, total } = await S.analyze({ getModel: () => cmpView.model, getParts: () => probe, modelRoot: cmpView.modelRoot }, {
+      parts: probe,
+      setCancel: (fn) => { if (cmpView.model === obj) cmp.volumeCancel = fn; else fn() },
+    })
+    if (cmpView.model !== obj) return
+    const volume = closedVolume(volumeSummary(results, total))
+    if (volume === null) return
+    cmpView.setVolume(volume)
+    updateCompareHeads()
+  } catch (error) {
+    if (cmpView.model === obj && error?.message === 'cancelled' && retries) {
+      // Changing the comparison placement can invalidate the world snapshot
+      // while the volume in B's own units stays the same.
+      void measureBVolume(obj, probe, tris, retries - 1)
+    } else if (cmpView.model === obj && error?.message !== 'cancelled' && error?.name !== 'AbortError') {
+      console.error(`${PLUGIN_NAME}: B mesh check`, error)
+      if (!cmp.cancel) cmpStatus(t('cmp_volume_failed'), 'error')
     }
-    const r = analyzeMesh(pos, o.geometry.index ? o.geometry.index.array : null)
-    if (!r.watertight || r.volume == null) { ok = false; return }
-    total += Math.abs(r.volume)
-    n++
-  })
-  return ok && n > 0 ? total : null
+  } finally {
+    if (cmpView.model === obj) cmp.volumeCancel = null
+  }
+}
+function closedVolume(info) {
+  return info?.watertight && info.volumeReliable && Number.isFinite(info.volume) && info.volume > 0 ? info.volume : null
+}
+function volumeSummary(results, total) {
+  return { ...total, volumeReliable: results.length > 0 && results.every((r) => r.volumeReliable && !r.sourceDegenerate) }
 }
 // The table "Numbers: A and B" under the headers: counts always, sizes and volume only when both files state the same unit. Built with textContent only.
-function updateCompareNumbers(uc) {
+function updateCompareNumbers(uc, scale) {
   const box = $('cmp-nums')
   const b = cmpView.info()
   if (!model || !b || !uc) {
     box.hidden = true
     return
   }
-  const a = { tris: parts.reduce((n, p) => n + p.tris, 0), pointsOnly: parts.every((p) => p.kind === 'points'), parts: parts.length, size: [fileSize.x, fileSize.y, fileSize.z], volume: checkInfo && checkInfo.watertight && checkInfo.volume != null ? checkInfo.volume : null }
-  const res = compareNumbers(a, { tris: b.tris, pointsOnly: b.pointsOnly, parts: b.parts, size: b.size, volume: b.volume }, uc)
+  const a = { tris: parts.reduce((n, p) => n + p.tris, 0), pointsOnly: parts.every((p) => p.kind === 'points'), parts: parts.length, size: [fileSize.x, fileSize.y, fileSize.z], volume: closedVolume(checkInfo) }
+  const physical = scale !== null
+  const res = compareNumbers(a, { tris: b.tris, pointsOnly: b.pointsOnly, parts: b.parts, size: physical ? b.size.map((n) => n * scale) : b.size, volume: physical && b.volume != null ? b.volume * scale ** 3 : b.volume }, physical ? { ...uc, differ: false, b: uc.a } : uc)
   const f = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
   const sign = (d) => (d > 0 ? '+' : d < 0 ? '\u2212' : '')
   const u = uc.a
@@ -2938,8 +3439,7 @@ function updateCompareNumbers(uc) {
 }
 // near and far for both cameras: the one range that holds both models (a tiny part next to a big one)
 function compareDepth() {
-  const b = cmpView.info()
-  const bd = b ? Math.max(Math.hypot(...b.size), 1e-6) : 0
+  const bd = cmpView.box ? Math.max(cmpView.box.getSize(new THREE.Vector3()).length(), 1e-6) : 0
   const ad = model ? diag : 0
   const near = Math.min(ad ? ad / 4000 : Infinity, bd ? bd / 4000 : Infinity)
   const far = Math.max(ad * 40, bd * 40)
@@ -2961,13 +3461,16 @@ function restoreDepthA() {
   controls.maxDistance = Math.max(camera.far * 0.8, distance)
   controls.minDistance = Math.min(diag / 2000, distance)
 }
-function compareAfterA(refit) {
-  if (cmpView.hasModel) cmpView.place(boundsBox) // (in the overlay: by the overlay's own rule)
-  cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
-  compareDepth()
-  updateCompareHeads()
-  if (state.clip.axis) updateClip()
-  if (refit && cmpView.hasModel) resetView()
+function refreshModelView({ refit = true, reposition = false } = {}) {
+  if (cmpView.active) {
+    // Resolve the units and place B before any consumer reads its world box.
+    cmpView.setDisplayScale(displayScale() ?? 1, boundsBox, reposition)
+    if (reposition) cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
+    updateCompareHeads()
+    compareDepth()
+  }
+  updateClip()
+  if (refit) resetView()
 }
 function startCompare() {
   if (!model || cmpView.active) return
@@ -2984,11 +3487,16 @@ function startCompare() {
 // Gives B back (its geometry, materials, textures, the second renderer and its WebGL context) and takes the page back to the single view.
 function endCompare() {
   cmp.cancel?.()
+  cmp.volumeCancel?.()
+  cmp.volumeCancel = null
   cmp.seq++ // a B that is still being read or decoded is dropped
   if (!cmpView.active) return
   deviation?.reset()
   if (cmpView.overlay) setOverlay(false)
   cmpView.end()
+  $('cmp-physical').checked = false
+  cmp.unitA = cmp.unitB = ''
+  if (model) updateScaleBar()
   deviation?.refresh()
   $('cmp-map').open = false
   $('stage').classList.remove('cmp-on')
@@ -3015,37 +3523,43 @@ async function openCompareFile(fileList) {
   const file = picked.file
   const type = extOf(file.name)
   if (type === 'usdz') return flash(t('cmp_usdz'))
-  if (bDecoding || document.documentElement.dataset.state === 'loading') return flash(t('cmp_busy')) // one file at a time
-  // the same limits as for any file, applied to B alone and to A and B together (both are in memory)
-  const aModel = model
-  const priorSeq = cmp.seq
-  const plan = planCompare({ aBytes: fileInfo.bytes, bBytes: file.size, limits: { hardMax: HARD_MAX_BYTES, gate: GATE_BYTES }, approved: false })
-  if (plan.action === 'toobig') return flash(t('too_big', { size: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
-  if (plan.action === 'toobig_sum') return flash(t('cmp_too_big_sum', { a: fmtMB(fileInfo.bytes), b: fmtMB(file.size), max: fmtMB(HARD_MAX_BYTES) }))
-  if ((cmpView.info()?.bytes || 0) + plan.total > HARD_MAX_BYTES) return flash(t('cmp_replace_budget'))
-  if (plan.action === 'gate') {
-    const ok = await askConfirm({ title: t('cmp_gate_title'), text: t('cmp_gate_text', { size: fmtMB(plan.total) }), confirmLabel: t('load_anyway'), cancelLabel: t('cancel') })
-    if (!ok || model !== aModel || cmp.seq !== priorSeq || !cmpView.active || bDecoding) return
+  if (!$('b-load-cancel').hidden) {
+    aRead.abort()
+    endCancelledLoad()
   }
+  cmp.cancel?.()
   const seq = ++cmp.seq
-  let done
-  bDecoding = new Promise((r) => (done = r))
-  const meta = { unit: unitFor(type), notes: [], layers: 0, progress: cmpStatus, cancelled: () => seq !== cmp.seq }
-  const reading = { cancel: null }
+  const reading = new AbortController()
+  const { signal } = reading
+  const resident = residentBytes()
+  const progress = (text) => !signal.aborted && cmpStatus(text)
+  const meta = {
+    unit: unitFor(type), notes: [], layers: 0, inputBytes: file.size, progress, waiting: () => progress(t('load_wait_decode')),
+    cancelled: () => signal.aborted, signal,
+    reviewBytes: (extra) => !extra || confirmFileBytes(file.size + extra, resident, false, signal),
+  }
   cmp.cancel = () => {
     cmp.seq++
-    reading.cancel?.()
+    reading.abort()
     cmpStatus('')
     $('cmp-cancel-b').hidden = true
+    cmp.cancel = null
   }
   $('cmp-cancel-b').hidden = false
-  $('cmp-open').disabled = true
   try {
+    if (!(await confirmFileBytes(file.size, resident, false, signal))) {
+      if (seq === cmp.seq) cmpStatus('')
+      return
+    }
+    await decoder.wait(signal, meta.waiting)
     cmpStatus(t('loading', { type: type.toUpperCase(), size: fmtMB(file.size) }))
     await nextFrame()
-    const buf = await readFile(file, (f) => seq === cmp.seq && cmpStatus(t('loading', { type: type.toUpperCase(), size: `${fmtMB(file.size)} ${Math.floor(f * 100)} %` })), reading, () => seq !== cmp.seq)
+    const buf = await readFile(file, signal, (f) => seq === cmp.seq && cmpStatus(t('loading', { type: type.toUpperCase(), size: `${fmtMB(file.size)} ${Math.floor(f * 100)} %` })))
     if (seq !== cmp.seq) return
-    const obj = await decodeBuffer(type, buf, undefined, { files: new Map(), dir: '', used: 0 }, meta)
+    const here = pathOf(file)
+    const nb = { files: new Map(), dir: here.includes('/') ? here.slice(0, here.lastIndexOf('/')) : '', used: 0 }
+    if (type === 'gltf') for (const f of fileList) if (f !== file) nb.files.set(pathOf(f), f)
+    const obj = await decodeBuffer(type, buf, undefined, nb, meta)
     const bUnit = obj.userData.fileUnit || meta.unit
     if (seq !== cmp.seq || !cmpView.active || !model) return disposeObject(obj)
     const sm = obj.userData && obj.userData.splat
@@ -3062,30 +3576,31 @@ async function openCompareFile(fileList) {
     const up = obj.userData.fileUp || (prefs.up && prefs.up[type]) || defaultUp(type)
     try {
       const bTris = summarizeParts(probe).tris
-      cmpView.setModel(obj, { name: file.name, type, bytes: file.size, unit: bUnit, up, tris: bTris, pointsOnly: probe.every((p) => p.kind === 'points'), parts: probe.length, volume: measureBVolume(obj, bTris) }, boundsBox)
+      const cancelOldVolume = cmp.volumeCancel
+      cmpView.setModel(obj, { name: file.name, type, bytes: file.size + (meta.neighborBytes || 0), budget: meta.budget, unit: bUnit, up, tris: bTris, pointsOnly: probe.every((p) => p.kind === 'points'), parts: probe.length, volume: null }, boundsBox)
+      cancelOldVolume?.()
+      cmp.volumeCancel = null
+      void measureBVolume(obj, probe, bTris)
+      cmp.unitB = ''
     } catch (e) {
       disposeObject(obj)
       throw plain(t(e && e.message === 'no_geometry' ? 'no_geometry' : 'bad_coords'))
     }
-    cmpView.setFlags({ grid: state.grid, axes: state.axes, box: state.box, dark: bgModel.dark() })
     applyCompareLook()
-    compareDepth()
-    updateCompareHeads()
-    if (state.clip.axis) updateClip() // the section reaches B at once
-    resetView() // both views show both models, from the corner
+    refreshModelView({ reposition: true })
     cmpStatus('')
   } catch (e) {
     if (seq !== cmp.seq) return
+    if (e?.name === 'AbortError') return cmpStatus('')
     const why = compareErrorText(e, type, file.size)
     cmpStatus(why, 'error')
     updateCompareHeads()
   } finally {
-    $('cmp-open').disabled = false
-    if (document.activeElement === $('cmp-cancel-b')) $('cmp-open').focus({ preventScroll: true })
-    $('cmp-cancel-b').hidden = true
-    cmp.cancel = null
-    bDecoding = null
-    done()
+    if (seq === cmp.seq) {
+      if (document.activeElement === $('cmp-cancel-b')) $('cmp-open').focus({ preventScroll: true })
+      $('cmp-cancel-b').hidden = true
+      cmp.cancel = null
+    }
   }
 }
 $('b-compare').onclick = () => (cmpView.active ? endCompare() : startCompare())
@@ -3096,9 +3611,12 @@ $('cmp-cancel-b').onclick = () => {
 }
 $('cmp-close-b').onclick = () => {
   cmp.cancel?.()
+  cmp.volumeCancel?.()
+  cmp.volumeCancel = null
   cmp.seq++
   if (cmpView.overlay) setOverlay(false)
   cmpView.release()
+  cmp.unitB = ''
   cmpStatus('')
   updateCompareHeads()
   if (state.clip.axis) updateClip()
@@ -3109,6 +3627,18 @@ $('cmp-close-b').onclick = () => {
 $('cmp-link').onchange = (e) => {
   cmp.linked = e.target.checked
   if (cmp.linked) cmpLink.force() // linked again: B takes A's view
+}
+function changeComparisonScale() {
+  refreshModelView({ refit: cmpView.hasModel })
+}
+$('cmp-physical').onchange = changeComparisonScale
+for (const [side, key] of [['a', 'unitA'], ['b', 'unitB']]) {
+  const input = $('cmp-unit-' + side)
+  input.append(new Option(t('cmp_unit_unconfirmed'), ''), ...Object.keys(UNIT_METERS).map((u) => new Option(u, u)))
+  input.onchange = () => {
+    cmp[key] = input.value
+    changeComparisonScale()
+  }
 }
 // ---------- stage 2: B's look, the section on both, the overlay ----------
 function applyCompareLook() {
@@ -3194,8 +3724,10 @@ deviation = initDeviation({
   getB: () => cmpView.hasModel ? { ...cmpView.info(), model: cmpView.model } : null,
   leaveOverlay: () => setOverlay(false),
   confirmBUnit: (short) => {
+    const previousScale = displayScale() ?? 1
     cmpView.assignUnit(short)
-    updateCompareHeads()
+    // Confirming a measurement unit only requires a refit when the rendered scale changes.
+    refreshModelView({ refit: (displayScale() ?? 1) !== previousScale })
   },
   render: () => {
     deviation?.clip(state.clip.axis ? [clipPlane3] : null)
@@ -3274,16 +3806,21 @@ const exportCtx = {
   glLost: () => glLost,
   currentName: () => currentName,
   nextFrame,
-  counts: exportCounts,
-  exportable: (only) => parts.some((p) => (p.kind === 'mesh' || p.kind === 'points') && (!only || p.visible)),
-  buildMesh: (fmt, o) => explode.assembled(() => buildMeshCopy(fmt, o)),
-  buildCompressed: (o) => explode.assembled(() => buildCompressedCopy(o)),
+  counts: (only) => exportCounts(only, !['glb', 'glbc'].includes($('ex-format').value)),
+  exportable: (only) => parts.some((p) => (p.kind === 'mesh' || p.kind === 'points') && (!p.obj.isInstancedMesh || p.obj.count > 0) && (!only || meshExportVisible(p))),
+  buildMesh: (fmt, o) => explode.assembled(() => buildMeshCopy(fmt, o)).catch(showExportLimit),
+  cancellableMesh: true,
+  cancellableMeshFormats: ['glb', 'ply', '3mf'],
+  buildCompressed: (o) => explode.assembled(() => buildCompressedCopy(o)).catch(showExportLimit),
   originalBytes: () => fileInfo.bytes,
   unitAssumed: () => !!unit.assumed,
   unitUnknown: () => !!unit.assumed || unit.short === t('unit_short_stl'), // STL and the like: the numbers carry no unit
   gltfScale: () => ({ k: unit.short !== 'm' && UNIT_METERS[unit.short] ? UNIT_METERS[unit.short] : 1, unit: unit.short }),
   isSplat: () => isSplat,
-  view: () => ({ renderer, scene, camera, controls, canvas, helpers, overlay: measure, spinner: studioUi && studioUi.isActive() ? studioUi.studio.spin : null }),
+  view: () => {
+    validateSceneMarks()
+    return { renderer, scene, camera, controls, canvas, helpers, overlay: measure, spinner: studioUi && studioUi.isActive() ? studioUi.studio.spin : null }
+  },
   resize,
   requestRender,
   saveBytes
@@ -3448,20 +3985,18 @@ const toolsAdapter = {
   disposeTexture,
   afterChange() {
     if (!model) return
+    invalidateSceneChecks()
     deviation?.reset()
     checkInfo = null // the numbers were of the model before
     fitBounds()
     buildHelpers()
-    resetView()
-    updateClip()
+    refreshModelView({ reposition: true })
     if (measure.store.count()) flash(t('mp_dropped'))
     measure.clearAll() // the geometry was changed by a tool: the old points are not on the surface any more
     buildStats(lastLoadMs)
-    if (cmpView.active) compareAfterA(false)
     buildPartList()
     syncSelection(false) // the frame follows the parts after they moved
     if (partCard) partCard.invalidate() // the numbers were of the working copy before
-    overlapCard?.invalidate()
     invalidateExport()
     requestRender()
   }
@@ -3475,12 +4010,13 @@ toolsUi = initToolsUi({
   hasModel: () => !!model,
   beforeChange: () => {
     explode.collapse()
+    invalidateSceneChecks()
     dropSplats() // the tools change the points, which the splats would not follow
   },
   selectedPart: () => selected,
   measure: () => ({ size: [fileSize.x, fileSize.y, fileSize.z], tris: parts.reduce((a, p) => a + p.tris, 0) }),
   onCheck: (r) => {
-    checkInfo = r.results.length ? r.total : null
+    checkInfo = r.results.length ? volumeSummary(r.results, r.total) : null
     buildStats(lastLoadMs)
     if (cmpView.active) updateCompareHeads() // A's volume may arrive after B is shown
   },
@@ -3490,6 +4026,25 @@ toolsUi = initToolsUi({
   view: () => ({ renderer, scene, camera, canvas, helpers }),
   resize,
   nextFrame
+})
+const meshIssueHost = document.createElement('div')
+meshIssueHost.className = 'mesh-issue-host'
+$('tl-check').after(meshIssueHost)
+meshDiagnostics = initMeshDiagnostics({
+  host: meshIssueHost, t, fmt, root: modelRoot,
+  visibleParts: () => parts.filter(shownPart), isPlaying: () => playing,
+  snapshot: captureViewerScene,
+  assemble: () => explode.collapse(), analyze: (options) => S.analyze(toolsAdapter, options),
+  view: () => ({ camera, controls, diag }), render: requestRender,
+})
+const printHost = document.createElement('div')
+printHost.className = 'mesh-issue-host'
+meshIssueHost.after(printHost)
+printInspection = initPrintInspection({
+  host: printHost, t, fmt, fmtLen,
+  getModel: () => ({ model, unit, up: state.up, playing, exploded: explode.factor() > 0 }),
+  snapshot: captureViewerScene,
+  view: () => ({ camera, controls, diag }), render: requestRender,
 })
 overlapCard = createOverlapCard({
   t,
@@ -3504,6 +4059,20 @@ overlapCard = createOverlapCard({
   view: () => ({ camera, controls, diag }),
   requestRender
 })
+$('ov-host').addEventListener('click', (event) => {
+  const button = event.target.closest('button')
+  if (button?.id === 'ov-go' && model && !overlapCard.running()) {
+    if (playing) {
+      event.stopImmediatePropagation()
+      flash(t('edge_pause_animation'))
+      return
+    }
+    fitValid = captureViewerScene()
+  } else if (button?.classList.contains('ov-row') && fitValid && !fitValid()) {
+    event.stopImmediatePropagation()
+    validateSceneMarks()
+  }
+}, true)
 $('parts').title = t('tip_selection')
 partCard = initPartCard({
   t,
@@ -3517,6 +4086,7 @@ partCard = initPartCard({
   fmtVol: (v, u) => F.vol(v, u),
   fmtArea: (v, u) => F.area(v, u),
   getSelection: () => ({ indices: selectedIndices(), label: null }),
+  weight: { mode: () => !unit.assumed && Object.hasOwn(UNIT_METERS, unit.short) ? 'file' : 'default' },
   clear: () => selectPart(-1, false),
   fit: () => fitView(),
   isolate: () => isolateSelected(false),

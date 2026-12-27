@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.42.0
+
+[Release notes](docs/releases/0.42.0.md)
+
+- **Open and replace large models.** File reading can be cancelled. Failed or cancelled replacements, including a broken file with the same name, keep the current model and completed comparison results. Drop a glTF with its companion files to open or reopen the set. Before decoding glTF, the viewer estimates expanded geometry, textures, triangles and points, including loaded models and decoders still finishing. File and working-memory limits can refuse oversized jobs.
+- **Export and fit corrections.** STL and OBJ copies now include every placement of a glTF mesh drawn with GPU instancing. Export preparation can be cancelled and output is bounded by the save limit. Individual encoder steps may finish after cancellation. Fit clears stale results when visibility changes and distinguishes contact from overlap more reliably. It measures closed meshes and reports pairs that exceed its work limits. 3MF units are now read with either single or double quotes.
+- **Parts list to CSV.** Prepare all parts or only visible parts, with group paths, quantities, bounding-box dimensions and units. Placements with different dimensions get separate rows. Spreadsheet formula protection applies to text fields. Preparation can be cancelled and has size and placement limits.
+- **Compare at physical scale.** Confirm missing units and choose *Match physical scale* to compare models such as 100 mm and 0.1 m in one reference unit. Cameras, section, scale bar and numerical results follow that unit. The original model and its exported dimensions are preserved. Numerical volume comparison requires closed meshes within the volume check's limits.
+- **Estimate part weight and find mesh defects.** Choose a material density to estimate mass from a closed mesh with a reliable volume and known units, including usable instances. Open or non-manifold mesh edges can be marked and jumped to directly. Markers in the current section can appear in PNGs. The check reports skipped parts and incomplete findings.
+- **Deviation map.** Compare two meshes or two point clouds in millimeters, with one color scale, a tolerance and results in both directions. The map samples mesh vertices and triangle centers or uses nearest points for clouds. Use confirmed units and a suitable alignment. Small or localized differences between samples can be missed.
+- **Wall thickness and print geometry.** Use *3D print inspection* in *Info* to locate wall-thickness samples below a minimum, or to inspect overhangs against a chosen build axis and angle. The geometry report locates open and non-manifold edges, vertices with separate face fans and collapsed faces. Reports show incomplete coverage. Thickness sampling can miss thin spots, and the geometry check leaves support, shell intersections and printer settings to the print workflow.
+- Same permissions: `sandboxed-ui`, no capabilities and no network.
+
 ## 0.41.0
 
 [Release notes](docs/releases/0.41.0.md)

@@ -120,6 +120,8 @@ const archive = (xml, extra = {}) => zipSync({ '3D/3dmodel.model': strToU8(xml),
 test('3MF: unit from the file, default millimeter', () => {
   assert.deepEqual(inspect3mf(archive(model({ unit: 'micron' })), t).unit, { short: 'µm', label: 'micrometers (from file)' })
   assert.equal(inspect3mf(archive(model({ unit: 'inch' })), t).unit.short, 'in')
+  assert.deepEqual(inspect3mf(archive(model({ unit: 'inch' }).replace('unit="inch"', "unit='inch'")), t).unit,
+    inspect3mf(archive(model({ unit: 'inch' })), t).unit)
   const noUnit = '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources/><build/></model>'
   assert.equal(inspect3mf(archive(noUnit), t).unit.short, 'mm')
   assert.deepEqual(inspect3mf(archive(model({})), t).notes, [])

@@ -21,6 +21,40 @@ else {
   modelFile = join(samples, 'parts.glb')
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const cmPerUnit = isStep ? 0.1 : 100 // assembly.step is in mm, parts.glb uses the glTF metre
+function writeWeightInstances(file, closed) {
+  const positions = new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01])
+  const indices = new Uint16Array([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3])
+  const translations = new Float32Array([0, 0, 0, 0.075, 0, 0])
+  const scales = new Float32Array([1, 1, 1, 2, 3, 1])
+  const buffers = [positions, indices, translations, scales].map((a) => Buffer.from(a.buffer))
+  const bytes = Buffer.concat(buffers)
+  let offset = 0
+  const bufferViews = buffers.map(({ byteLength }) => {
+    const view = { buffer: 0, byteLength, byteOffset: offset }
+    offset += byteLength
+    return view
+  })
+  const ext = 'EXT_mesh_gpu_instancing'
+  writeFileSync(file, JSON.stringify({
+    asset: { version: '2.0' },
+    extensionsUsed: [ext], extensionsRequired: [ext],
+    buffers: [{ uri: `data:application/octet-stream;base64,${bytes.toString('base64')}`, byteLength: bytes.length }],
+    bufferViews,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [0.01, 0.01, 0.01] },
+      { bufferView: 1, componentType: 5123, count: closed ? 12 : 9, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5126, count: 2, type: 'VEC3' },
+      { bufferView: 3, componentType: 5126, count: 2, type: 'VEC3' }
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    nodes: [
+      { name: 'Placed tetrahedra', mesh: 0, extensions: { [ext]: { attributes: { TRANSLATION: 2, SCALE: 3 } } } },
+      { name: 'Reference tetrahedron', mesh: 0, translation: [0.15, 0, 0] }
+    ],
+    scenes: [{ nodes: [0, 1] }], scene: 0
+  }))
+}
 const rnd = Math.floor(Math.random() * 80)
 const port = 8900 + rnd
 const chromePort = 9400 + rnd
@@ -136,7 +170,7 @@ try {
   await clickRow(L[1])
   await sleepFrame()
   check(await ev(`!document.querySelector('#part-card details').open`), 'more is folded')
-  check((await card()).cards.join() === 'pc-info,pc-dims,pc-vol' + (isStep ? ',pc-weight' : ''), `the cards: part information, dimensions, volume${isStep ? ', weight (STEP only)' : ''} (${(await card()).cards})`)
+  check((await card()).cards.join() === 'pc-info,pc-dims,pc-vol,pc-weight', `the cards: part information, dimensions, volume and weight (${(await card()).cards})`)
   // the "?" of a card: the explanation is hidden to begin with, the short line of where the numbers come from stays; an open "?" stays open (and keeps the focus) when another part is chosen
   const helpState = () => ev(`(() => { const b = document.getElementById('pc-dims-help'); const n = b && document.getElementById(b.getAttribute('aria-controls').split(' ')[0]); const src = document.querySelector('#pc-dims .dims-src'); return b ? { open: b.getAttribute('aria-expanded'), noteHidden: n ? n.hidden : null, srcShown: !!src && src.getClientRects().length > 0, name: b.getAttribute('aria-label'), focus: document.activeElement === b } : null })()`)
   let hs = await helpState()
@@ -162,15 +196,15 @@ try {
   const shownArea = nums(c.rows['Surface'])[0]
   check(Math.abs(shownArea - area) <= 0.03 * area, `more: the surface ${c.rows['Surface']} agrees with the triangles (${area.toFixed(3)})`)
 
-  // ----- Volume (E3): the number of the card agrees with the triangles; the weight is an estimate that is only there on request (STEP only)
+  // ----- Volume (E3): the number of the card agrees with the triangles; weight is estimated on request
   const vol = await ev(`(async () => { const { parts } = window.__h; const THREE = await import('three'); const o = parts[${m1}].obj; o.updateWorldMatrix(true, false); const g = o.geometry; const pos = g.getAttribute('position'); const idx = g.index; const n = idx ? idx.count : pos.count; const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); let s = 0; for (let i = 0; i < n; i += 3) { const [i0, i1, i2] = idx ? [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)] : [i, i + 1, i + 2]; a.fromBufferAttribute(pos, i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(o.matrixWorld); s += a.dot(b.clone().cross(c)) / 6 } return Math.abs(s) })()`)
   const volText = (await card()).volume
   const shownVol = nums(volText)[0]
   if (/\d/.test(volText)) check(Math.abs(shownVol - vol) <= 0.03 * vol, `volume: the card shows ${volText} for a mesh of ${vol.toFixed(3)}`)
   else check(volText === '–', `volume: skipped the number, the part has no closed mesh ("${volText}"): no number is invented`)
   const hasW = await ev(`!!document.getElementById('pc-weight')`)
-  check(hasW === isStep, `the card "Estimate the weight" exists in the STEP viewer only (${hasW})`)
-  if (isStep) {
+  check(hasW, 'the card "Estimate the weight" is available with the declared length unit')
+  if (hasW) {
     const w0 = await ev(`(() => ({ dens: document.getElementById('pc-dens').value, res: !!document.getElementById('pc-w-res'), text: document.getElementById('pc-weight').textContent }))()`)
     check(w0.dens === '' && !w0.res && !/≈/.test(w0.text) && /No assumption/.test(await ev(`document.getElementById('pc-dens').options[0].textContent`)), 'weight: default is "No assumption", no estimate on screen')
     if (/\d/.test(volText)) {
@@ -178,9 +212,9 @@ try {
       await sleepFrame()
       const w1 = await ev(`(() => { const r = document.getElementById('pc-w-res'); return r ? { text: r.textContent, mark: !!r.querySelector('.tag.est'), markText: (r.querySelector('.tag.est') || {}).textContent, big: r.querySelector('.big').textContent, src: r.querySelector('.big [data-src]').dataset.src } : null })()`)
       const grams = nums(w1.big)[0] * (/kg/.test(w1.big) ? 1000 : 1)
-      const expect = (vol / 1000) * 7.85 // mm³ → cm³ × g/cm³ (the sample is in millimetres)
+      const expect = vol * cmPerUnit ** 3 * 7.85
       check(w1 && w1.mark && w1.markText === 'Estimate' && /^≈/.test(w1.big) && w1.src === 'estimate', `weight: with steel chosen the estimate carries its mark and "≈" (${w1 && w1.big})`)
-      check(Math.abs(grams - expect) <= 0.05 * expect + 0.6, `weight: ${w1.big} is the mesh volume ${vol.toFixed(1)} mm³ × 7.85 g/cm³ (${expect.toFixed(2)} g)`)
+      check(Math.abs(grams - expect) <= 0.05 * expect + 0.6, `weight: ${w1.big} agrees with the mesh volume and the sample's unit (${expect.toFixed(2)} g)`)
       await clickRow(L[0])
       await sleepFrame()
       check((await ev(`document.getElementById('pc-dens').value`)) === '' && !(await ev(`!!document.getElementById('pc-w-res')`)), 'weight: a new selection forgets the density (no assumption again)')
@@ -271,6 +305,23 @@ try {
   await ev(`document.querySelector('#confirm button.danger').click()`)
   await waitFor(`document.documentElement.dataset.state === 'start'`, 10000, 'the start page')
   check(await card() === null && await chip() === null, 'closing the file: no card and no chip stay behind')
+  if (!isStep) {
+    for (const closed of [true, false]) {
+      const file = join(samples, `weight-instances-${closed ? 'closed' : 'open'}.gltf`)
+      writeWeightInstances(file, closed)
+      await open(file)
+      await waitFor(`window.__h.parts[0]?.obj.isInstancedMesh`, 15000, 'the two glTF placements')
+      await clickRow(0)
+      await waitFor(`document.getElementById('pc-dens') && document.getElementById('pc-vol-big').textContent !== '…'`, 20000, 'the placed mesh check')
+      await setCtl('pc-dens', 'steel')
+      if (closed) {
+        await waitFor(`!!document.querySelector('#pc-w-res .big')`, 15000, 'the weight of both placed tetrahedra')
+        check(await ev(`/9\\.16 g/.test(document.querySelector('#pc-w-res .big').textContent)`), 'the identity and 2×3×1 placements contribute mass once each')
+      } else {
+        check(await ev(`!document.getElementById('pc-w-res') && /reliable closed mesh volume/.test(document.getElementById('pc-weight').textContent)`), 'open instanced geometry is marked as an unreliable basis for weight')
+      }
+    }
+  }
   console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`)
 } catch (e) {
   console.error('ERROR', e.message)

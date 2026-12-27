@@ -10,7 +10,7 @@ import { copyText, detailsText } from './details.js'
 import * as S from './tools-scene.js'
 import { card as makeCard, kvList, dimsRow, helpButton, bigNumber, hint, src, estimateBlock } from './cards.js'
 import { icon } from './icons.js'
-import { DENSITIES, densityOf, scaleWeight, volumeCm3, weightGrams, whyNoEstimate } from './weight-core.js'
+import { DENSITIES, densityOf, scaleWeight, volumeCm3, weightGrams, weightVolume, whyNoEstimate } from './weight-core.js'
 
 export const MANY_PARTS = 50 // above this the detailed numbers wait for a click
 export const EXACT_BOX_VERTICES = 500_000 // a turned part is measured by its vertices up to here, by its corner box above
@@ -26,7 +26,7 @@ export const BIG_PART_TRIS = 500_000 // a part with more triangles than this is 
  *        upAxis?() -> 'x' | 'y' | 'z' (the axis of the file that is up: marked in the dimensions),
  *        meshQuality?() -> 'coarse' | 'normal' | 'fine' | null (named in the notes),
  *        unitSrc?() -> 'file' | 'assumed' (where the unit comes from; 'assumed' says so under the numbers),
- *        weight?: { mode() -> the STEP viewer's unit mode ('file', 'converted', 'default', 'tool') } (present only in the STEP viewer: the card "Estimate the weight") }
+ *        weight?: { mode() -> 'file' | 'converted' | 'default' | 'tool' } (enables the card "Estimate the weight") }
  */
 export function initPartCard(ctx) {
   const { t, A } = ctx
@@ -87,9 +87,12 @@ export function initPartCard(ctx) {
     return transformBox({ min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] }, m)
   }
   const sigOf = (p) => {
-    const pos = p.obj.geometry.getAttribute('position')
-    return `${p.obj.geometry.uuid}:${pos.count}:${pos.version}:${p.obj.geometry.index ? p.obj.geometry.index.count : 0}`
+    const { geometry, instanceMatrix, count } = p.obj
+    const pos = geometry.getAttribute('position')
+    return [geometry, pos, pos.count, pos.data?.version ?? pos.version, geometry.index, geometry.index?.version,
+      instanceMatrix, instanceMatrix?.version, count, ...modelMatrix(p)]
   }
+  const sameSig = (a, b) => a.every((value, i) => Object.is(value, b[i]))
   const isMesh = (p) => (p.kind || 'mesh') === 'mesh'
   const describe = (i) => {
     const p = A.getParts()[i]
@@ -126,11 +129,14 @@ export function initPartCard(ctx) {
   // ----- what is known about the mesh check of the selection -----
   // none: nothing to check (points, lines); wait: it will start by itself; busy: running; click: many or large parts wait for a click; done: the sums are in `sum`
   function checkState(g) {
-    const meshes = g.parts.filter(isMesh)
+    const meshes = [...new Map(g.parts.filter((p) => isMesh(p) && (!p.obj.isInstancedMesh || p.obj.count > 0)).map((p) => [p.obj, p])).values()]
     if (!meshes.length) return { kind: 'none', meshes }
-    const missing = meshes.filter((p) => !(cache.get(p.obj) && cache.get(p.obj).sig === sigOf(p)))
+    const missing = meshes.filter((p) => !(cache.get(p.obj) && sameSig(cache.get(p.obj).sig, sigOf(p))))
     const instanced = meshes.some((p) => p.obj.isInstancedMesh)
-    if (!missing.length) return { kind: 'done', meshes, instanced, sum: sumChecks(meshes.map((p) => cache.get(p.obj).res)) }
+    if (!missing.length) {
+      const results = meshes.map((p) => cache.get(p.obj).res)
+      return { kind: 'done', meshes, instanced, sum: sumChecks(results), massVolume: weightVolume(results), degenerate: results.some((r) => r.sourceDegenerate) }
+    }
     if (missing.some((p) => failed.has(p.obj))) return { kind: 'error', meshes, missing }
     if (missing.every((p) => busy.has(p.obj))) return { kind: 'busy', meshes, missing }
     const needsClick = g.parts.length > MANY_PARTS || meshes.some((p) => (p.tris || 0) > BIG_PART_TRIS)
@@ -224,7 +230,7 @@ export function initPartCard(ctx) {
     const volNote = hint(`${g.parts.length > 1 ? `${t('pc_vol_sum')} ` : ''}${t('pc_vol_note')}`) // how the volume is worked out: behind the "?"
     const volCard = makeCard({ id: 'pc-vol', title: t('pc_vol_title'), icon: icon('volume'), help: helpButton({ id: 'pc-vol-help', label: t('ch_help_for', { card: t('pc_vol_title') }), tip: t('ch_help_tip'), mark: icon('help'), targets: volNote }), body: [volBody, volNote] })
 
-    // ---- Estimate the weight (STEP only) ----
+    // ---- Estimate the weight ----
     let weightCard = null
     let weightBody = null
     if (ctx.weight) {
@@ -265,10 +271,11 @@ export function initPartCard(ctx) {
     // Volume
     const body = []
     if (cs.kind === 'done') {
-      const volText = cs.instanced ? null : sum.volume == null ? null : ctx.fmtVol(sum.volume, unit())
+      const volume = cs.instanced ? cs.massVolume : sum.volume
+      const volText = volume == null ? null : ctx.fmtVol(volume, unit())
       body.push(bigNumber(volText || '–', 'derived', { id: 'pc-vol-big' }))
       body.push(kvList([{ label: t('pc_area'), value: ctx.fmtArea(sum.area, unit()), src: 'derived' }], { id: 'pc-vol-kv' }))
-      if (!volText) body.push(hint(t(cs.instanced ? 'pc_vol_why_inst' : 'pc_vol_why'))) // why there is no number stays in sight; how it is worked out in detail is behind the "?"
+      if (!volText) body.push(hint(t(cs.degenerate ? 'pc_w_degenerate' : cs.instanced ? 'pc_vol_why_inst' : 'pc_vol_why')))
       else body.push(el('p', { className: 'dims-src', textContent: t('pc_vol_src') })) // and one short line says where the number comes from
       for (const [label, value] of [[t('pc_volume'), volText || '–'], [t('pc_area'), ctx.fmtArea(sum.area, unit())]]) {
         const i = lastRows.findIndex((x) => x[0] === label) // "Copy the numbers" carries the volume and the surface too (not the estimate)
@@ -293,7 +300,7 @@ export function initPartCard(ctx) {
     moreHost.replaceChildren(...moreRows(g, one, cs))
     // the estimate
     if (weightBody) {
-      weightBody.replaceChildren(...weightParts(g, cs, sum))
+      weightBody.replaceChildren(...weightParts(g, cs))
       weightBody.setAttribute('role', 'status')
       if (hadFocus) {
         const back = document.getElementById(hadFocus)
@@ -335,12 +342,13 @@ export function initPartCard(ctx) {
   }
 
   /** The body of "Estimate the weight": the choice of a density, and, once one is chosen and there is a basis, the estimate with its mark. */
-  function weightParts(g, cs, sum) {
+  function weightParts(g, cs) {
     const mode = ctx.weight.mode()
-    const volume = sum && !cs.instanced && sum.volume != null ? sum.volume : null
+    const volume = cs.massVolume
     const out = []
-    const why = whyNoEstimate({ volume: cs.kind === 'done' ? volume : 0, mode })
+    const why = whyNoEstimate({ volume, unit: unit(), mode })
     if (why === 'unit') return [hint(t('pc_w_nounit'))]
+    if (cs.degenerate) return [hint(t('pc_w_degenerate'))]
     const sel = el('select', { id: 'pc-dens', title: t('pc_dens_label') })
     sel.setAttribute('aria-label', t('pc_dens_label'))
     sel.dataset.src = 'estimate'
@@ -362,7 +370,7 @@ export function initPartCard(ctx) {
       return out
     }
     if (cs.kind !== 'done') {
-      out.push(hint(t(cs.kind === 'click' ? 'pc_w_click' : cs.kind === 'error' ? 'pc_error' : 'pc_w_wait')))
+      out.push(hint(t(cs.kind === 'none' ? 'pc_w_novol' : cs.kind === 'click' ? 'pc_w_click' : cs.kind === 'error' ? 'pc_error' : 'pc_w_wait')))
       return out
     }
     const grams = weightGrams({ volume, unit: unit(), mode, density })
@@ -373,7 +381,8 @@ export function initPartCard(ctx) {
     const w = scaleWeight(grams)
     const d = densityOf(density)
     const block = estimateBlock({ value: `${num(w.value, w.digits)} ${w.unit}`, markText: t('pc_est'), id: 'pc-w-res' })
-    block.append(hint(`${t('pc_w_basis')} `, src('estimate', `${num(d.v, 2)} g/cm³`), `. ${t('pc_w_mesh')} ${g.parts.length > 1 ? `${t('pc_w_same')} ${t('pc_overlap')} ` : ''}${t('pc_w_guide')}`))
+    const multiple = g.parts.length > 1 || cs.meshes.some((p) => p.obj.isInstancedMesh && p.obj.count > 1)
+    block.append(hint(`${t('pc_w_basis')} `, src('estimate', `${num(d.v, 2)} g/cm³`), `. ${t('pc_w_mesh')} ${multiple ? `${t('pc_w_same')} ${t('pc_overlap')} ` : ''}${t('pc_w_guide')}`))
     out.push(block)
     return out
   }
@@ -381,6 +390,7 @@ export function initPartCard(ctx) {
   // ----- the detailed numbers (worker) -----
   async function run(missing) {
     const my = ++runId
+    const signatures = missing.map(sigOf)
     for (const p of missing) {
       busy.add(p.obj)
       failed.delete(p.obj)
@@ -390,7 +400,9 @@ export function initPartCard(ctx) {
       const { results } = await S.analyze(A, { parts: missing })
       for (const p of missing) busy.delete(p.obj)
       // a result is valid for as long as the mesh is the same (the signature says so), also when another selection came meanwhile: it is kept, not worked out twice
-      missing.forEach((p, i) => cache.set(p.obj, { sig: sigOf(p), res: results[i] }))
+      missing.forEach((p, i) => {
+        if (results[i] && sameSig(signatures[i], sigOf(p))) cache.set(p.obj, { sig: signatures[i], res: results[i] })
+      })
       paint()
     } catch (e) {
       for (const p of missing) busy.delete(p.obj)

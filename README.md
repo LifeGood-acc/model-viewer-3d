@@ -106,18 +106,17 @@ levels `orca plugin logs` keeps, so the state line is a `console.warn`.
 
 *Compare* (in the tools group of the bar, after *Export*) puts a second file, **B**, beside the open one, **A**: two views side by side, each with its own scene
 (no slider). Choose B with *Choose B…* or drop it on the right half; a drop on the left half still replaces A. A header over each view names
-the file, its type and its size in the file's own unit. Nothing is scaled: both models are drawn at the size they have, and B is only moved
-onto A's floor and middle. **If the units differ** (a GLB is in meters, a 3MF may be in millimeters) or one file does not say (STL, OBJ, PLY),
-a note under the headers says so; the numbers are then not comparable as they stand. The Edit tab's *Unit* row converts or labels the unit of the file on screen (A) first.
+the file, its type and its size in the file's own unit. The default view places B on A's floor and middle at its stored size. The headers indicate when the units differ or need confirmation.
+
+- **Match physical scale** displays B in A's unit for the cameras, section, scale bar and numerical comparison. Choose a unit in the comparison bar for any unconfirmed model. With this option, 100 mm and 0.1 m are drawn at the same size. The option applies to the comparison display.
+- **Deviation map** compares the confirmed models in millimeters, with one color scale, a tolerance and results for A → B and B → A. [Use the map and the print inspection](docs/deviation-test.md).
 
 - **Cameras** are linked by default: orbiting, panning or zooming either view moves the other. Untick *Link cameras* to move them apart;
   ticking it again puts B on A's view. A view preset or *Show all* fits both models and applies to both views.
 - **Numbers A and B**: under the headers, a fold-out *Numbers: A and B* shows triangles and parts, and, when both files state the **same unit**, the three sizes (X, Y, Z
-  as drawn) and the volume, each as A, B and *B minus A* (with the percent of A). Nothing is converted: with different or unknown units only the counts are compared, and the
-  table says so. A row is **left out** where a number could not be worked out (never shown as 0): the volume needs closed meshes, up to 500,000 triangles in each file
+  as drawn) and the volume, each as A, B and *B minus A* (with the percent of A). With *Match physical scale*, lengths and volumes use A's confirmed unit. A row is **left out** where a number could not be worked out: the volume needs closed meshes, up to 500,000 triangles in each file
   (the same limit as the mesh check of A); a percent is not shown where A is 0. These are numbers, not a geometric difference of the two shapes.
-- **Memory**: B is held in memory only and never kept for the next start (A is kept as before). The size limits are the same as for one file;
-  A and B together are checked against them (more than 1.5 GB in all is refused, more than 150 MB in all asks first).
+- **Memory**: B is held for this session. Replacing A or B shares the same file-size limit with opening an Orca document. The limit includes the models already in memory and any glTF companion files. The glTF estimate includes scene references and GPU instances. The current model and completed volume results stay visible after a failed or cancelled replacement. Reopening a glTF with companion files requires dropping the set again.
 - **Releasing**: *Close B*, a second *Compare*, *Close* (the file) and closing the page give B's geometry, textures, helpers and its own
   renderer back. *Replace B…* keeps the old B until the new file has been read, decoded and checked for drawable geometry with valid
   coordinates, and only then releases it; if the new file cannot be opened, the old B stays and the reason is shown.
@@ -135,12 +134,11 @@ a note under the headers says so; the numbers are then not comparable as they st
     second choice, *Show what B adds* or *Show what A has beyond B*, decides which side wins where surfaces lie exactly on each other: with the first, grey is A
     (or equal) and orange is B beyond A; with the second, orange is B (or equal) and grey is A beyond B. A legend says which. It is a visual marking, not a
     computed difference: parts of B inside A stay hidden, there is no distance heat map.
-  - **Limits**: the overlay is only meaningful when both files share one origin and one unit. Nothing is scaled or aligned automatically (a different unit shows
-    the same note as side by side, and a different *Up is* is not corrected). While the overlay is on, A is grey (its previous look comes back when it ends, unless
+  - **Limits**: matching overlays need the right origin, orientation and units. *Match physical scale* applies to the overlay as well. While the overlay is on, A is grey (its previous look comes back when it ends, unless
     another one was chosen meanwhile); *Close B*, a second *Compare* and *Close* end it. Memory and GPU use are those of two models (not measured for two large
     ones: UNMEASURED beyond the examples of the tests).
 - **Not in the comparison**: B ignores the studio look, explode, animation, measuring and export (they work on A); a USDZ file cannot be B, a splat file shows its
-  colored points in B, a .gltf with separate files needs them to be inside the file.
+  colored points in B. Drop a glTF and its companion files together on B.
 
 ## Export
 
@@ -193,11 +191,14 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 - **Show the selected part**: `F` zooms to the selected part (or shows everything), a double-click on a part selects it and zooms to it; the *View* menu has *Show all* (`R`) and *Show the selected part* (`F`); `I` shows only the selected part, `Shift+I` shows all again.
 - **Explode** pulls the parts of a scene apart (a view only: an exported copy always has the parts in place); **Selected part** makes one part see-through.
 - **Parts list**: nested scene groups are indented, and the filter (from 4 parts) searches the name, the **material name** and the **color** (`#rrggbb`).
-- **Parts table and small parts**: *Parts table* in the *Parts* tab lists the parts with group path, name, quantity and size (the longest edge of the box along the axes; marked * when the file states no unit) with a search, sorting and *Select matches*; equal parts are grouped by a guess (same groups, name, triangles, points and size). *Hide small parts* hides meshes and point clouds smaller than a share of the model's diagonal in the view only: the table and every export, also *only visible parts*, keep them.
+- **Parts table and CSV**: choose *All parts* or *Visible parts*, then *Prepare CSV* and *Save parts list (CSV)*. The CSV records group path, name, quantity, three bounding-box dimensions and unit. It groups equal names, paths, mesh counts and dimensions, with placements counted separately when dimensions differ. The visible CSV follows isolated, hidden and size-filtered parts. Preparation can be cancelled. Table search filters the displayed rows. The table and 3D exports retain size-filtered parts.
+- **Estimate weight**: select a part and choose a material density. The card needs a closed mesh with reliable volume and a known unit. The estimated mass uses the selected density.
+- **Locate mesh defects**: in *Edit*, check visible meshes and mark open edges in orange or non-manifold edges in violet. Select a part and defect type, then an edge number to jump to the visible segment. Flipping the section changes which markings are visible on screen and in saved PNGs. The check reports skipped parts and incomplete sets of edge locations.
 - **Fit** (in the *Parts* tab): *Find overlaps* checks every pair of visible parts and lists the pairs that are inside each other, the largest first, with the shared volume and about how deep it is; a click on a pair selects both parts and shows the shared body in red. The check runs in the background only when you start it and can be cancelled. It does not know what is meant (a screw in its thread is listed too), it needs closed meshes (parts it cannot check are named), and overlaps no deeper than the accuracy of a round face's mesh are listed apart as too small to tell. It measures the mesh, not the exact surface.
 
   ![The Fit card lists one pair, tub and lid, with 84.5 mm³ of shared volume; the rim of the lid that sticks into the tub is red in the view](docs/images/fit.png)
 
+- **3D print inspection** (in *Info*): find sampled wall thickness below a minimum in millimeters, or check overhangs and mesh topology for a chosen build direction. Both modes include hidden parts. Use the [inspection guide](docs/deviation-test.md#print-inspection) for limits and partial results.
 - **Details**: *Watertight*, *Volume* and *Surface area* appear a moment after a model (up to 500,000 triangles) has loaded; **Copy numbers** puts the rows on the clipboard as text (no model data).
 - **Loading**: a dropped file over 4 MB is read in pieces; the message shows how far it is and **Cancel** stops reading. Peak memory measured with 200 MB synthetic files (Chrome on Apple Silicon, whole browser): a 221 MB GLB 1.9 GB, a 218 MB point-cloud PLY 1.8 GB, load 2 to 3 s.
 - **3MF from Bambu Studio and Orca Slicer**: triangles painted with a filament (`paint_color`, painted as a whole) show in that filament's color; finer paint (a triangle split into smaller areas) is counted in a note and keeps the part's color.
@@ -215,7 +216,7 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 - **Draco**: a GLB or `.gltf` with `KHR_draco_mesh_compression` opens; the decoder (about 250 KB of WebAssembly) is loaded only for such a file. Checked in the real Orca frame.
 - **KTX2 textures are not supported.** The Basis decoder that reads them builds functions at run time, which Orca's plugin frames forbid (its content-security policy has no `unsafe-eval`; checked in the real frame: the decoder fails there). A GLB with KTX2 textures opens **without those textures** and says so; a texture that also has a PNG or JPEG fallback uses that. Convert the textures to PNG or JPEG to see them.
 - **`.gltf` with separate files**: drop the `.gltf` together with its files (several files at once, or the folder), or *Choose file …* with several files selected, or *Choose folder …*. Paths such as `textures/a%20b.png` are resolved below the `.gltf`'s folder; a flat selection is matched by file name. A missing buffer is an error that names the file; a missing picture leaves its surfaces without a texture, with a note. Names are matched ignoring case; a file name that exists twice in a flat selection is not guessed. A `.gltf` that uses meshopt compression opens too (its fallback buffer is not needed). The kept copy for a returning panel is the `.gltf` alone, so a `.gltf` with separate files is not kept.
-- **Cost check**: before a dropped GLB is decoded, its header says what opening it costs (the graphics memory of its pictures, from their sizes, and the triangles). Above 1.5 GB or 20 million triangles the viewer asks first; a file opened by Orca itself shows a note instead. The check is for `.glb` only; for a `.gltf` the separate files together may not exceed 1.5 GB, and a dropped folder is read up to 5,000 files (top of the folder first, with a note when more). The header is read on the page (it takes milliseconds), no worker is needed.
+- **Load estimate**: before decoding GLB or glTF, the viewer estimates decoded geometry, texture memory, triangles and points. The warning combines the incoming file, the loaded models and decoders that are still finishing. It appears above 256 MiB of estimated glTF geometry, 1.5 GB of estimated texture memory, 20 million triangles or 10 million points. The viewer refuses combined decoded glTF geometry above 1.5 GiB. Separate glTF files count towards the input-file limit.
 
 ## Gaussian splats (0.8.0)
 
@@ -261,7 +262,7 @@ Shortcuts are ignored while you type in the part filter. The section plane and t
 
 ## Install
 
-See the [changelog](CHANGELOG.md) for version history and release notes.
+See the [0.42.0 release notes](docs/releases/0.42.0.md) and the [changelog](CHANGELOG.md).
 
 Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-acc/model-viewer-3d](https://github.com/LifeGood-acc/model-viewer-3d). Orca's community plugin directory lists public repositories with the topic `orca-plugin` (community plugins are not reviewed by the Orca team). To try a checkout directly: `orca plugin dev load <folder>`.
 
@@ -287,6 +288,7 @@ companion plugin [**STEP Viewer 3D**](https://github.com/LifeGood-acc/step-viewe
   "File too large: 54.9MB exceeds 50MB limit"). The 64 MiB figure belongs to the Save dialog (a copy up to 64 MiB can be saved), not to tabs. A larger file is never given to any plugin, so this viewer cannot show a message for it; Orca shows its own
   "File too large" notice. A plugin cannot lift the limit without the broad file access of a trusted worker, which this
   plugin deliberately does not ask for. **Files you drop or pick** (see "Open without a file") are not limited by Orca. Otherwise export a smaller or decimated model: for glTF, `gltfpack -cc` (meshopt compression) typically shrinks a file several times and still opens here.
+- **Working memory.** glTF caps the scene walk at 100,000 nodes, 128 nested levels and 250,000 primitive placements. At most one cancelled decoder can drain alongside a new decoder. Export preparation and CSV have working-memory limits in addition to Orca's save limit. Large glTF preparation and PLY/3MF writing use background workers. GLB writing yields between nodes, meshes and textures, and an individual Three.js encoding step may finish after cancellation. Cancelled results are released.
 - Decoding blocks the editor briefly: measured in Chrome on Apple Silicon, a 79 MB OBJ took 1.2 s and a 204 MB PLY 1.8 s.
 - One texture per material is shown; glTF extensions beyond core PBR (clearcoat, transmission and others) are drawn the way
   three.js supports them. Meshopt-compressed and Draco-compressed glTF open; KTX2 textures are not supported (see *glTF in more forms*).

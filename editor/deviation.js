@@ -49,7 +49,7 @@ function prepare(parts, up, mm) {
   return { box, primitives, samples, positions: Float32Array.from(positions) }
 }
 
-function tree(items) {
+export function spatialTree(items) {
   const box = new Box3()
   for (const item of items) box.union(item.box)
   if (items.length <= 8) return { box, items }
@@ -57,7 +57,7 @@ function tree(items) {
   const axis = span.x >= span.y && span.x >= span.z ? 'x' : span.y >= span.z ? 'y' : 'z'
   items.sort((a, b) => a.p[axis] - b.p[axis])
   const middle = Math.floor(items.length / 2)
-  return { box, left: tree(items.slice(0, middle)), right: tree(items.slice(middle)) }
+  return { box, left: spatialTree(items.slice(0, middle)), right: spatialTree(items.slice(middle)) }
 }
 
 export function measureDeviation({ a, b, align }) {
@@ -86,7 +86,7 @@ export function measureDeviation({ a, b, align }) {
     return l <= r ? nearest(right, p, nearest(left, p, best, l), r) : nearest(left, p, nearest(right, p, best, r), l)
   }
   function directed(source, target, delta) {
-    const root = tree(target.primitives)
+    const root = spatialTree(target.primitives)
     const p = new Vector3()
     let max = 0
     let squares = 0

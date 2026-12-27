@@ -3,6 +3,7 @@
 // A click on a pair shows the place in the view.
 import { el } from './chrome-ui.js'
 import { createOverlapMark, lookAtSpot, overlapTask } from './overlap-scene.js'
+import { invalidateSceneChecks } from './scene-revision.js'
 
 const SHOWN = 200 // rows of a list; the largest overlaps come first
 const NAMES = 5 // names of parts that could not be checked
@@ -39,11 +40,14 @@ export function createOverlapCard(ctx) {
     active = null
     ctx.requestRender()
   }
-  function show(row, pair) {
+  function show(row, pair, mine) {
+    if (mine !== run) return
     if (active === row) return unmark()
     unmark()
     if (A.assemble) A.assemble() // the place is where the parts belong, not where they were pulled to
+    if (mine !== run) return // an adapter can invalidate the result while assembling
     ctx.select([...new Set([pair.a, pair.b])])
+    if (mine !== run) return
     const { camera, controls, diag } = ctx.view()
     lookAtSpot({ camera, controls }, mark.show(pair), diag)
     active = row
@@ -51,6 +55,7 @@ export function createOverlapCard(ctx) {
     ctx.requestRender()
   }
   function list(pairs) {
+    const mine = run
     const unit = A.getUnit().short
     const box = el('div', { className: 'ov-list' })
     for (const pair of pairs.slice(0, SHOWN)) {
@@ -59,7 +64,7 @@ export function createOverlapCard(ctx) {
       size.dataset.src = 'derived'
       const row = el('button', { type: 'button', className: 'ov-row' }, names, size)
       row.setAttribute('aria-pressed', 'false')
-      row.onclick = () => show(row, pair)
+      row.onclick = () => show(row, pair, mine)
       box.append(row)
     }
     if (pairs.length > SHOWN) box.append(note(t('ch_ov_more', { n: ctx.fmt(pairs.length - SHOWN) })))
@@ -135,7 +140,10 @@ export function createOverlapCard(ctx) {
 
   return {
     /** Another model, or the parts were changed by a tool: the answer does not hold any more. */
-    invalidate: forget,
+    invalidate() {
+      invalidateSceneChecks(A)
+      forget()
+    },
     /** The parts were pulled apart: the red body would hang in the air. */
     clearMark: () => active && unmark(),
     running: () => !!task,

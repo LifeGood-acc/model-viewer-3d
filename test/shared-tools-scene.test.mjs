@@ -9,6 +9,8 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const THREE = await import(vendor)
 const T = await import('../editor/shared/tools-scene.js')
 const { collectParts } = await import('../editor/shared/export-three.js')
+const { invalidateSceneChecks } = await import('../editor/shared/scene-revision.js')
+const { weightGrams, weightVolume } = await import('../editor/shared/weight-core.js')
 
 function box(w, h, d, color = 0xff0000) {
   const g = new THREE.BoxGeometry(w, h, d)
@@ -311,6 +313,159 @@ test('analyze: area and volume under uneven scale, mirror and instances come out
   })
   near(inst.volume, 288, 1e-3)
   near(inst.area, 336, 1e-3)
+  const uneven = await run((v) => {
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 2)
+    im.scale.set(2, 1, 1)
+    im.setMatrixAt(0, new THREE.Matrix4().makeScale(1, 2, 3))
+    im.setMatrixAt(1, new THREE.Matrix4().makeScale(2, 1, 1))
+    v.add(im)
+  })
+  near(uneven.volume, 16, 1e-4)
+})
+
+test('instance mass uses rotated, mirrored and unevenly scaled copies once, with an explicit volume basis', async () => {
+  const v = viewer()
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 2)
+  im.scale.set(2, 1, 1)
+  im.setMatrixAt(0, new THREE.Matrix4().makeRotationZ(Math.PI / 3).scale(new THREE.Vector3(-1, 2, 3)).setPosition(5, 5, 5))
+  im.setMatrixAt(1, new THREE.Matrix4().makeScale(2, 1, 1))
+  v.add(im)
+  const solid = (await T.analyze(v.A)).results[0]
+  near(solid.volume, 16, 1e-4)
+  assert.equal(solid.volumeReliable, true)
+  im.setMatrixAt(1, new THREE.Matrix4().makeScale(0, 1, 1))
+  im.instanceMatrix.needsUpdate = true
+  const flattened = (await T.analyze(v.A)).results[0]
+  near(flattened.volume, 12, 1e-4)
+  assert.equal(flattened.volumeReliable, false)
+  im.geometry.morphAttributes.position = [im.geometry.getAttribute('position').clone()]
+  im.setMatrixAt(1, new THREE.Matrix4())
+  im.instanceMatrix.needsUpdate = true
+  const animated = (await T.analyze(v.A)).results[0]
+  assert.equal(animated.volumeReliable, false)
+})
+
+test('a collinear source face blocks mass even beside a closed tetrahedron and across placements', async () => {
+  for (const mode of ['single', 'stretched', 'instanced']) {
+    for (const degenerate of [false, true]) {
+      const v = viewer()
+      const positions = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+      const indices = [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]
+      if (degenerate) {
+        positions.push(2, 0, 0, 3, 0, 0, 4, 0, 0)
+        indices.push(4, 5, 6)
+      }
+      const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      geometry.setIndex(indices)
+      const material = new THREE.MeshBasicMaterial()
+      const obj = mode === 'instanced' ? new THREE.InstancedMesh(geometry, material, 2) : new THREE.Mesh(geometry, material)
+      if (mode === 'instanced') obj.setMatrixAt(1, new THREE.Matrix4().makeScale(2, 2, 2).setPosition(5, 0, 0))
+      if (mode === 'stretched') obj.scale.set(2, 3, 1)
+      v.add(obj)
+      const { results } = await T.analyze(v.A)
+      assert.equal(results[0].watertight, true)
+      assert.equal(results[0].degenerate, Number(degenerate))
+      assert.equal(results[0].sourceDegenerate, degenerate)
+      const expected = { single: 1 / 6, stretched: 1, instanced: 9 / 6 }[mode]
+      near(results[0].volume, expected)
+      const grams = weightGrams({ volume: weightVolume(results), unit: 'mm', mode: 'file', density: 'steel' })
+      if (degenerate) assert.equal(grams, null)
+      else near(grams, 7.85 * expected / 1000, 1e-10)
+    }
+  }
+})
+
+test('mesh diagnostics report placed edges, skip effectively hidden parts and leave a closed mesh unmarked', async () => {
+  const v = viewer({ up: 'z' })
+  const triangle = new THREE.BufferGeometry()
+  triangle.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+  const im = new THREE.InstancedMesh(triangle, new THREE.MeshBasicMaterial(), 2)
+  im.position.set(1, 2, 3)
+  im.setMatrixAt(0, new THREE.Matrix4())
+  im.setMatrixAt(1, new THREE.Matrix4().makeScale(2, 3, 5).setPosition(10, 0, 0))
+  v.add(im)
+  v.add(box(1, 1, 1))
+  v.add(new THREE.Mesh(triangle)).visible = false
+  const r = await T.analyze(v.A, { issueEdges: true })
+  assert.equal(r.issuesComplete, true)
+  assert.equal(r.results.length, 2)
+  const [instanced, closed] = r.results
+  assert.deepEqual([...instanced.issueTypes], [1, 1, 1, 1, 1, 1])
+  const endpoints = (xyz) => {
+    const keys = new Set()
+    for (let i = 0; i < xyz.length; i += 3) keys.add(xyz.slice(i, i + 3).join(','))
+    return keys
+  }
+  assert.deepEqual(endpoints(instanced.issueEdges.slice(0, 18)), new Set(['1,2,3', '2,2,3', '1,3,3']))
+  assert.deepEqual(endpoints(instanced.issueEdges.slice(18)), new Set(['11,2,3', '13,2,3', '11,5,3']))
+  assert.equal(closed.issuesComplete, true)
+  assert.equal(closed.issueTypes.length, 0)
+
+  const many = new THREE.InstancedMesh(triangle, im.material, 4001)
+  const large = viewer()
+  large.add(many)
+  large.add(box(1, 1, 1))
+  const capped = await T.analyze(large.A, { issueEdges: true })
+  assert.equal(capped.issuesComplete, false)
+  assert.equal(capped.results[0].issuesComplete, false)
+  assert.equal(capped.results[0].issueTypes.length, 12000)
+  assert.equal(capped.results[1].issuesComplete, true)
+  assert.equal(capped.results[1].issueEdges.length, 0)
+})
+
+test('hidden parents and zero placements cannot spoil a closed mesh volume', async () => {
+  const v = viewer()
+  v.add(box(2, 2, 2))
+  const triangle = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3))
+  const mesh = v.add(new THREE.Mesh(triangle))
+  const empty = new THREE.InstancedMesh(triangle, new THREE.MeshBasicMaterial(), 1)
+  empty.count = 0
+  v.add(empty)
+  const group = new THREE.Group()
+  v.model.add(group)
+  group.add(mesh)
+  group.visible = false
+  const r = await T.analyze(v.A, { issueEdges: true })
+  assert.equal(r.results.length, 1)
+  assert.equal(r.total.watertight, true)
+  near(r.total.volume, 8)
+  assert.equal(r.results[0].issueTypes.length, 0)
+  assert.equal(r.issuesComplete, true)
+})
+
+test('net checks cancel during a revision change and reject a late result for replaced geometry', async () => {
+  const v = viewer()
+  const obj = v.add(box(1, 1, 1))
+  const original = globalThis.Worker
+  let posted
+  globalThis.Worker = class extends EventTarget {
+    constructor() {
+      super()
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: { type: 'ready' } })))
+    }
+
+    postMessage({ id }) { posted({ worker: this, id }) }
+
+    terminate() { this.stopped = true }
+  }
+  try {
+    const firstSent = new Promise((resolve) => { posted = resolve })
+    const first = T.analyze(v.A, { issueEdges: true })
+    const { worker: firstWorker } = await firstSent
+    obj.position.x = 2
+    invalidateSceneChecks(v.A)
+    await assert.rejects(first, /cancelled/)
+    assert.equal(firstWorker.stopped, true)
+
+    const nextSent = new Promise((resolve) => { posted = resolve })
+    const next = T.analyze(v.A, { issueEdges: true })
+    const { worker, id } = await nextSent
+    obj.geometry = new THREE.BoxGeometry(2, 2, 2)
+    worker.dispatchEvent(new MessageEvent('message', { data: { id, type: 'done', result: { results: [] } } }))
+    await assert.rejects(next, /cancelled/)
+  } finally {
+    globalThis.Worker = original
+  }
 })
 
 test('forget frees the materials and textures of removed parts, but not those a remaining part still uses', () => {

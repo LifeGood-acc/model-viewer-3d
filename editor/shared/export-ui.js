@@ -20,7 +20,9 @@ const DEFAULT_UP = { glb: 'y', glbc: 'y', stl: 'z', '3mf': 'z', obj: 'keep', ply
  *   hasModel(), glLost(), currentName(), nextFrame(),
  *   counts(onlyVisible) -> { tris, verts, points, textured, pointParts },
  *   exportable(onlyVisible) -> boolean            something visible that can be written
- *   buildMesh(format, { only, target }) -> Promise<Uint8Array>     throws Error('none') when the format has nothing to write
+ *   buildMesh(format, { only, target, isCancelled, setCancel }) -> Promise<Uint8Array>     throws Error('none') when the format has nothing to write
+ *   cancellableMesh?: true     STL/OBJ use the incremental exporter and honor isCancelled
+ *   cancellableMeshFormats?: string[]     additional formats whose builders support cancellation
  *   view() -> { renderer, scene, camera, controls, canvas, helpers },  resize(), requestRender(),
  *   saveBytes(name, mime, bytes) -> Promise<{ status }>
  * }
@@ -38,7 +40,18 @@ export function initExportUi(ctx) {
   let cancel = false
   let gen = 0 // bumped whenever what is on screen changes: a copy that finishes after that is stale and dropped
   let lastProgress = ''
-  let taskCancel = null // stops the compressor task that is running
+  let taskCancel = null // terminates a builder or worker when the adapter supports it
+  const canCancelMesh = (fmt) => (ctx.cancellableMesh && (fmt === 'stl' || fmt === 'obj')) || ctx.cancellableMeshFormats?.includes(fmt)
+  const setCancel = (fn) => {
+    if (cancel) fn?.()
+    else taskCancel = fn
+  }
+  const cancelBuild = () => {
+    cancel = true
+    const stop = taskCancel
+    taskCancel = null
+    stop?.()
+  }
 
   // glTF means meters: a model in a known other unit is scaled when it is written (others are written as they are)
   const gltfScale = () => (ctx.gltfScale ? ctx.gltfScale() : { k: 1, unit: '' })
@@ -81,7 +94,8 @@ export function initExportUi(ctx) {
     $('b-ex-make').disabled = !has || busy
     $('ex-format').disabled = !has || busy
     $('b-ex-save').disabled = !job || job.verdict === 'too-large' || busy
-    $('b-ex-cancel').hidden = !(busy && (fmt === 'webm' || fmt === 'glbc'))
+    const canCancel = fmt === 'webm' || fmt === 'glbc' || canCancelMesh(fmt)
+    $('b-ex-cancel').hidden = !(busy && canCancel)
     document.documentElement.dataset.export = busy ? 'busy' : job ? 'ready' : 'idle'
   }
 
@@ -107,8 +121,7 @@ export function initExportUi(ctx) {
   function invalidate() {
     gen++
     if (busy) {
-      cancel = true // a recording or compression stops; a build in progress finishes and is dropped
-      if (taskCancel) taskCancel()
+      cancelBuild()
       return
     }
     job = null
@@ -145,18 +158,16 @@ export function initExportUi(ctx) {
             const text = t('ex_progress', { what: what[label] || what.geometry, pct: Math.round(fraction * 100) })
             if (text !== lastProgress) setResult((lastProgress = text))
           },
-          setCancel: (fn) => {
-            taskCancel = fn
-          },
+          setCancel,
           isCancelled: () => cancel
         })
         taskCancel = null
         return res
       }
       const est = estimateBytes(fmt, counts)
-      if (est > MAX_BUILD_BYTES) throw new Error(t('ex_too_big_build', { size: fmtMB(est) }))
+      if (!(canCancelMesh(fmt) && fmt === 'obj') && est > MAX_BUILD_BYTES) throw new Error(t('ex_too_big_build', { size: fmtMB(est) }))
       try {
-        return await ctx.buildMesh(fmt, { only, target: $('ex-up').value, scale: fmt === 'glb' ? gltfScale().k : 1 })
+        return await ctx.buildMesh(fmt, { only, target: $('ex-up').value, scale: fmt === 'glb' ? gltfScale().k : 1, isCancelled: () => cancel, setCancel })
       } catch (e) {
         if (e && e.message === 'none') throw new Error(t('ex_note_none'))
         throw e
@@ -206,11 +217,12 @@ export function initExportUi(ctx) {
     const source = ctx.currentName()
     try {
       await ctx.nextFrame() // lets the label appear before a long build
+      if (cancel) return setResult('')
       let built = await build(fmt)
       const report = built && built.report
       const bytes = built && built.bytes ? built.bytes : built
       built = null
-      if (!bytes || myGen !== gen) {
+      if (!bytes || cancel || myGen !== gen) {
         setResult('') // cancelled, or the model or an option changed meanwhile: these bytes are not what is on screen any more
         return
       }
@@ -224,20 +236,18 @@ export function initExportUi(ctx) {
     } catch (e) {
       const why = e && e.message ? String(e.message).slice(0, 200) : String(e)
       const known = { no_recorder: 'ex_no_record', already_compressed: 'ex_already', no_encoder: 'ex_no_encoder' }
-      if (e && e.message === 'cancelled') setResult('')
+      if (cancel || myGen !== gen || (e && e.message === 'cancelled')) setResult('')
       else setResult(known[e && e.message] ? t(known[e.message]) : t('ex_error', { why }))
       console.warn(`${pluginName}-export ${JSON.stringify({ state: 'error', format: fmt, why })}`)
     } finally {
+      taskCancel = null
       busy = false
       ctx.requestRender() // a recording moved the camera: draw the view as it is again
       refresh()
     }
   }
   $('b-ex-make').onclick = make
-  $('b-ex-cancel').onclick = () => {
-    cancel = true
-    if (taskCancel) taskCancel()
-  }
+  $('b-ex-cancel').onclick = cancelBuild
   $('b-ex-save').onclick = async () => {
     const j = job
     if (!j || !j.bytes || busy) return

@@ -69,13 +69,14 @@ const setWidth = async (w, h = 800) => {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
   await sleep(250)
 }
-const rowsDom = () => ev(`[...document.querySelectorAll('#parts .part')].map((r) => ({ i: Number(r.dataset.i), level: Number(r.getAttribute('aria-level')), name: r.querySelector('.nm').textContent, group: r.classList.contains('group'), expanded: r.getAttribute('aria-expanded'), sel: r.classList.contains('sel'), tab: r.tabIndex, checked: r.querySelector('input').checked, indet: r.querySelector('input').indeterminate, off: r.classList.contains('off') }))`)
+// The name of a row is the part's own name: the STEP viewer adds a number to equal names and, with a filter on, the assembly a match is in.
+const rowsDom = () => ev(`[...document.querySelectorAll('#parts .part')].map((r) => ({ i: Number(r.dataset.i), level: Number(r.getAttribute('aria-level')), name: (r.querySelector('.nm .step-part-name') || r.querySelector('.nm')).textContent, group: r.classList.contains('group'), expanded: r.getAttribute('aria-expanded'), sel: r.classList.contains('sel'), tab: r.tabIndex, checked: r.querySelector('input').checked, indet: r.querySelector('input').indeterminate, off: r.classList.contains('off') }))`)
 const visibleFlags = () => ev(`window.__h.parts.map((p) => !!p.visible)`)
 const objVisible = () => ev(`window.__h.parts.map((p) => !!p.obj.visible)`)
-const focusedRow = () => ev(`(() => { const a = document.activeElement; const r = a && a.closest && a.closest('#parts .part'); return r ? r.querySelector('.nm').textContent : null })()`)
+const focusedRow = () => ev(`(() => { const a = document.activeElement; const r = a && a.closest && a.closest('#parts .part'); return r ? (r.querySelector('.nm .step-part-name') || r.querySelector('.nm')).textContent : null })()`)
 const key = (k, extra = {}) => ev(`(() => { const a = document.activeElement; a.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true, ...${JSON.stringify(extra)} })) })()`)
 const click = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).click()`)
-const rowByName = (name) => `(() => [...document.querySelectorAll('#parts .part')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)}))()`
+const rowByName = (name) => `(() => [...document.querySelectorAll('#parts .part')].find((r) => (r.querySelector('.nm .step-part-name') || r.querySelector('.nm')).textContent === ${JSON.stringify(name)}))()`
 const clickRowByName = (name, mods = {}) => ev(`(() => { const r = ${rowByName(name)}; r.dispatchEvent(new MouseEvent('click', { bubbles: true, ...${JSON.stringify(mods)} })) })()`)
 const names = (rows) => rows.map((r) => r.name)
 const selectedNames = async () => names((await rowsDom()).filter((r) => r.sel))

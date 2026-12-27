@@ -1,6 +1,6 @@
 // Shared by 3D Model Viewer and STEP Viewer 3D (canonical copy: plugins/_shared; do not edit the copies in editor/shared).
 // The weight ESTIMATE (UX v3, stage E3). It is only ever shown when the person asks for it (a density chosen from a short list of guide values),
-// only for a STEP file whose unit was read from the file, only where the mesh is closed (so it has a volume), and always with the mark "Estimate".
+// only with a known unit and a usable closed mesh volume, and always with the mark "Estimate".
 // Pure functions, no DOM. Mesh volume (in the file's unit cubed) × density (g/cm³) = grams.
 
 /** Guide values (g/cm³): typical for the material in general, NOT read from the file. The names are strings in partinfo-strings.js (pc_dens_<k>). */
@@ -23,9 +23,20 @@ export const unitFromFile = (mode) => UNIT_FROM_FILE_MODES.includes(mode)
 
 /** Cubic centimetres in `volume` (a mesh volume in unit³), or null for a unit this does not know or a volume that is not a positive finite number. */
 export function volumeCm3(volume, unit) {
-  const k = CM_PER_UNIT[unit]
-  if (!k || typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0) return null
-  return volume * k * k * k
+  if (!Object.hasOwn(CM_PER_UNIT, unit) || !Number.isFinite(volume) || volume < 0) return null
+  const cm3 = volume * CM_PER_UNIT[unit] ** 3
+  return Number.isFinite(cm3) ? cm3 : null
+}
+
+/** Scene checks already sum the placed copies of each object. Only add these per-object volumes. */
+export function weightVolume(checks) {
+  if (!checks.length) return null
+  let total = 0
+  for (const { volume, volumeReliable, watertight, inverted, degenerate, sourceDegenerate } of checks) {
+    if (!volumeReliable || !watertight || inverted || degenerate !== 0 || sourceDegenerate || !Number.isFinite(volume) || volume <= 0) return null
+    total += volume
+  }
+  return Number.isFinite(total) ? total : null
 }
 
 /** The density record for a key, or null. */
@@ -34,15 +45,16 @@ export const densityOf = (key) => DENSITIES.find((d) => d.k === key) || null
 /** Grams, or null when there is no basis: no volume (an open mesh), a unit that is not from the file, an unknown unit or no density chosen. */
 export function weightGrams({ volume, unit, mode, density }) {
   const d = typeof density === 'string' ? densityOf(density) : density
-  if (!d || !unitFromFile(mode)) return null
+  if (!d || !Number.isFinite(d.v) || d.v <= 0 || !unitFromFile(mode)) return null
   const cm3 = volumeCm3(volume, unit)
-  return cm3 === null ? null : cm3 * d.v
+  const grams = cm3 > 0 ? cm3 * d.v : null
+  return Number.isFinite(grams) ? grams : null
 }
 
 /** Why there is no estimate, for the card: 'unit' (not from the file), 'volume' (no closed mesh), or null (an estimate is possible once a density is chosen). */
-export function whyNoEstimate({ volume, mode }) {
-  if (!unitFromFile(mode)) return 'unit'
-  if (volume === null || volume === undefined || !Number.isFinite(volume)) return 'volume'
+export function whyNoEstimate({ volume, unit, mode }) {
+  if (!unitFromFile(mode) || (unit !== undefined && !Object.hasOwn(CM_PER_UNIT, unit))) return 'unit'
+  if (!Number.isFinite(volume) || volume <= 0) return 'volume'
   return null
 }
 

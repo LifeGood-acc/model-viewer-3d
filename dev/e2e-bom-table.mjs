@@ -49,9 +49,10 @@ writeFileSync(file, out.join('\n') + '\n')
 const port = 9800 + Math.floor(Math.random() * 150)
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-await sleep(800)
-const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+let browser
 try {
+  await sleep(800)
+  browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -76,7 +77,7 @@ try {
   // the diagonal is about 120; 4 % is about 4.8: the screws (4) and nuts (2) go, the plates (50) stay
   await page.evaluate(() => { const r = document.getElementById('small-range'); r.value = '4'; r.dispatchEvent(new Event('input')) })
   const note = await page.textContent('#small-note')
-  check(note.includes(`${SCREWS + NUTS} of ${N} parts are hidden by size`) && note.includes('They stay in the parts table and every export.') && !/CSV/.test(note), `the filter hides ${SCREWS + NUTS} of ${N} parts (reads: "${note}")`)
+  check(note.includes(`${SCREWS + NUTS} of ${N} parts are hidden by size`) && note.includes('They stay in the parts table and 3D exports.') && note.includes('A CSV of visible parts omits them.'), `the filter hides ${SCREWS + NUTS} of ${N} parts (reads: "${note}")`)
   const off = await page.$$eval('#parts .part.off', (r) => r.length)
   check(off >= SCREWS + NUTS, `the tree dims them (${off} rows)`)
   check((await page.textContent('#bom-count')) === `3 lines, ${N} parts`, 'the table still lists every part')
@@ -102,6 +103,65 @@ try {
   check(ex.only === ex.all, `export counts with "only visible parts" are those of all parts (${ex.only} = ${ex.all})`)
   check(ex.exportable === true, 'the export with "only visible parts" is possible')
   check(ex.stlOnly === ex.stlAll && ex.stlAll > 0, `a written STL with "only visible parts" has every triangle (${ex.stlOnly} of ${ex.stlAll})`)
+  const csv = await page.evaluate(async () => {
+    const saved = async (value) => {
+      const scope = document.getElementById('bom-csv-scope')
+      scope.value = value
+      scope.dispatchEvent(new Event('change'))
+      window.__savedData = null
+      await document.getElementById('b-bom-csv').onclick()
+      await document.getElementById('b-bom-csv-save').onclick()
+      return new TextDecoder().decode(window.__savedData)
+    }
+    return { visible: await saved('visible'), all: await saved('all') }
+  })
+  check(csv.visible.includes(`,Plate,${PLATES},50,30,2,`) && !/Screw|Nut/.test(csv.visible), 'the visible CSV omits parts hidden by size and exports the plate dimensions')
+  check(csv.all.includes(`,Screw,${SCREWS},4,1,1,`) && csv.all.includes(`,Nut,${NUTS},2,2,1,`), 'the all-parts CSV counts every screw and nut')
+  const csvCancelled = await page.evaluate(async () => {
+    const prepare = document.getElementById('b-bom-csv')
+    const cancel = document.getElementById('b-bom-csv-cancel')
+    const save = document.getElementById('b-bom-csv-save')
+    window.__savedData = null
+    const pending = prepare.onclick()
+    const active = !cancel.hidden
+    cancel.click()
+    await pending
+    await save.onclick()
+    return active && save.hidden && !window.__savedData
+  })
+  check(csvCancelled, 'cancelling CSV preparation leaves no file to save')
+  const csvRetry = await page.evaluate(async () => {
+    const prepare = document.getElementById('b-bom-csv')
+    const save = document.getElementById('b-bom-csv-save')
+    const call = window.orca.host.call
+    const attempts = []
+    let respond
+    const reply = new Promise((resolve) => { respond = resolve })
+    window.orca.host.call = async (method, options) => {
+      attempts.push(options.data)
+      if (attempts.length === 1) return reply
+      if (attempts.length === 2) throw new Error('test save failed')
+      return { status: 'saved' }
+    }
+    try {
+      await prepare.onclick()
+      const first = save.onclick()
+      const busy = save.disabled
+      await save.onclick()
+      const once = attempts.length === 1
+      respond({ status: 'cancelled' })
+      await first
+      const afterCancel = !save.hidden && !save.disabled
+      await save.onclick()
+      const afterFailure = !save.hidden && !save.disabled && /Saving failed/.test(save.parentElement.nextElementSibling.textContent)
+      await save.onclick()
+      const afterSuccess = save.hidden && /Parts list saved/.test(save.parentElement.nextElementSibling.textContent)
+      return { busy, once, afterCancel, afterFailure, afterSuccess, sameBytes: attempts.length === 3 && attempts.every((bytes) => bytes === attempts[0]) }
+    } finally {
+      window.orca.host.call = call
+    }
+  })
+  check(Object.values(csvRetry).every(Boolean), 'CSV keeps the same prepared bytes after cancel or failure, guards concurrent saves, and clears on success')
   // a tick shows one hidden part again: the note counts one less (review 1136, P2-3)
   const noteN = async () => Number(((await page.textContent('#small-note')).match(/^(\d+)/) || [])[1])
   const n0 = await noteN()
@@ -111,6 +171,223 @@ try {
   await page.click('#l-all')
   check((await page.inputValue('#small-range')) === '0', 'Show all switches the size filter off')
   check((await page.$$eval('#parts .part.off', (r) => r.length)) === 0, 'and nothing is dimmed')
+  const invalidation = await page.evaluate(() => {
+    const $ = (id) => document.getElementById(id)
+    const result = []
+    const racing = (change) => {
+      $('ov-go').click()
+      const busy = document.documentElement.dataset.overlaps === 'busy'
+      change()
+      result.push(busy && document.documentElement.dataset.overlaps === 'idle' && !$('ov-out').children.length && !window.__h.modelRoot.getObjectByName('overlap'))
+      $('l-all').click()
+    }
+    racing(() => document.querySelector('#parts .part:not(.group) input[type=checkbox]').click())
+    document.querySelector('#parts .part:not(.group)').click()
+    racing(() => window.__h.chrome.hooks.isolate(false))
+    racing(() => { $('small-range').value = '4'; $('small-range').dispatchEvent(new Event('input')) })
+    return result
+  })
+  check(invalidation.length === 3 && invalidation.every(Boolean), 'hide, isolate and size filter cancel a running fit check without leaving a stale result or marker')
+  await page.evaluate(() => {
+    const RealWorker = Worker
+    window.__realWorker = RealWorker
+    window.Worker = class extends RealWorker {
+      postMessage(message, transfer) {
+        if (message.type !== 'overlaps') return super.postMessage(message, transfer)
+        window.__delayedFit = { worker: this, id: message.id, stopped: false }
+      }
+      terminate() {
+        if (window.__delayedFit?.worker === this) window.__delayedFit.stopped = true
+        super.terminate()
+      }
+    }
+    document.getElementById('ov-go').click()
+  })
+  await page.waitForFunction(() => window.__delayedFit, null, { timeout: 15000 })
+  const stopped = await page.evaluate(() => {
+    const box = document.querySelector('#parts .part:not(.group) input[type=checkbox]')
+    box.click()
+    box.click()
+    const { worker, id, stopped } = window.__delayedFit
+    worker.dispatchEvent(new MessageEvent('message', { data: { id, type: 'done', result: { checked: 1, pairs: [], open: [] } } }))
+    window.Worker = window.__realWorker
+    return stopped && document.documentElement.dataset.overlaps === 'idle' && !document.getElementById('ov-out').children.length
+  })
+  check(stopped, 'hiding and immediately showing a part terminates an already dispatched fit worker and discards a late reply')
+  const nested = await page.evaluate(async () => {
+    const h = window.__h
+    const { Group } = await import('three')
+    const part = h.parts[0]
+    const parent = part.obj.parent
+    const hidden = new Group()
+    parent.add(hidden)
+    hidden.add(part.obj)
+    hidden.visible = false
+    const exported = async (only) => {
+      const b = await h.exportCtx.buildMesh('stl', { only, target: 'keep' })
+      return new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(80, true)
+    }
+    const difference = (await exported(false)) - (await exported(true))
+    parent.add(part.obj)
+    hidden.removeFromParent()
+    return difference === part.tris
+  })
+  check(nested, 'a visible child inside a hidden group is excluded from the visible STL and included in the all-parts STL')
+  const refused = await page.evaluate(async () => {
+    const { parts, exportCtx } = window.__h
+    const object = parts[0].obj
+    object.isInstancedMesh = true
+    object.count = 1_000_000
+    try {
+      await exportCtx.buildMesh('stl', { only: false, target: 'keep' })
+      return false
+    } catch (error) {
+      return /memory limit for this export|too large for the Save dialog/i.test(error.message)
+    } finally {
+      delete object.isInstancedMesh
+      delete object.count
+    }
+  })
+  check(refused, 'STL refuses an oversized instance expansion before allocating placement geometry')
+  const objGrid = await page.evaluate(async () => {
+    const { BufferGeometry, BufferAttribute, InstancedMesh, Matrix4 } = await import('three')
+    const cells = 820
+    const stride = cells + 1
+    const positions = new Float32Array(stride * stride * 3)
+    const indices = new Uint32Array(cells * cells * 6)
+    for (let y = 0; y <= cells; y++) for (let x = 0; x <= cells; x++) {
+      const offset = (y * stride + x) * 3
+      positions[offset] = x
+      positions[offset + 1] = y
+    }
+    for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) {
+      const a = y * stride + x
+      indices.set([a, a + 1, a + stride, a + stride, a + 1, a + stride + 1], (y * cells + x) * 6)
+    }
+    const h = window.__h
+    const part = h.parts[0]
+    const original = { obj: part.obj, geometry: part.obj.geometry, orig: part.orig, verts: part.verts, tris: part.tris, name: part.name }
+    const grid = new BufferGeometry().setAttribute('position', new BufferAttribute(positions, 3)).setIndex(new BufferAttribute(indices, 1))
+    const instances = new InstancedMesh(grid, original.obj.material, 3)
+    for (let i = 0; i < instances.count; i++) instances.setMatrixAt(i, new Matrix4())
+    const visibility = h.parts.slice(1).map((p) => [p, p.visible, p.obj.visible])
+    try {
+      part.obj.geometry = grid
+      part.orig = null
+      part.name = 'G'
+      part.verts = positions.length / 3
+      part.tris = indices.length / 3
+      for (const [p] of visibility) p.visible = p.obj.visible = false
+      const $ = (id) => document.getElementById(id)
+      $('ex-format').value = 'obj'
+      $('ex-format').dispatchEvent(new Event('change'))
+      $('ex-visible').checked = true
+      $('ex-up').value = 'keep'
+      window.__saved = null
+      await $('b-ex-make').onclick()
+      if (!$('b-ex-save').disabled) await $('b-ex-save').onclick()
+      const saved = window.__saved
+      const result = $('ex-result').textContent
+      const savedBytes = new Uint8Array(window.__savedData || 0)
+      let writtenFaces = 0
+      for (let i = 1; i < savedBytes.length - 1; i++) {
+        if (savedBytes[i - 1] === 10 && savedBytes[i] === 102 && savedBytes[i + 1] === 32) writtenFaces++
+      }
+      window.__saved = null
+      window.__savedData = null
+      original.obj.parent.add(instances)
+      part.obj = instances
+      await $('b-ex-make').onclick()
+      $('b-ex-save').click()
+      const overflow = $('b-ex-save').disabled && !window.__saved && document.documentElement.dataset.export === 'idle'
+      part.obj = original.obj
+      instances.removeFromParent()
+
+      // The first vertex read schedules an index edit at the first event-loop yield during export.
+      const attribute = grid.getAttribute('position')
+      const readX = attribute.getX
+      let scheduled = false
+      let changed = false
+      attribute.getX = function (...args) {
+        if (!scheduled) {
+          scheduled = true
+          queueMicrotask(() => {
+            grid.index.array[1] = stride + 1
+            grid.index.needsUpdate = true
+            changed = true
+          })
+        }
+        return readX.apply(this, args)
+      }
+      let cancelled = false
+      try {
+        await h.exportCtx.buildMesh('obj', { only: true, target: 'keep' })
+      } catch (error) {
+        cancelled = error.message === 'cancelled'
+      } finally {
+        attribute.getX = readX
+      }
+      return { result, saved, overflow, cancelled: changed && cancelled, writtenFaces, expectedFaces: indices.length / 3 }
+    } finally {
+      part.obj = original.obj
+      original.obj.geometry = original.geometry
+      part.orig = original.orig
+      part.name = original.name
+      part.verts = original.verts
+      part.tris = original.tris
+      for (const [p, visible, objectVisible] of visibility) {
+        p.visible = visible
+        p.obj.visible = objectVisible
+      }
+      instances.removeFromParent()
+      instances.dispose()
+      grid.dispose()
+      window.__savedData = null
+    }
+  })
+  check(objGrid.saved?.mime === 'model/obj' && objGrid.saved.bytes > 0 && objGrid.saved.bytes <= 39_018_944,
+    `the 820×820 indexed grid saves as OBJ within the byte bound (${objGrid.saved?.mime ?? objGrid.result}, ${objGrid.saved?.bytes ?? 0} bytes)`)
+  check(objGrid.writtenFaces === objGrid.expectedFaces,
+    `the saved grid includes all ${objGrid.expectedFaces} faces (${objGrid.writtenFaces} written)`)
+  check(objGrid.overflow, 'a real OBJ byte overflow leaves no copy ready to save')
+  check(objGrid.cancelled, 'updating an index after OBJ writing starts cancels the export before bytes are offered')
+  const lateCsv = await page.evaluate(async () => {
+    const prepare = document.getElementById('b-bom-csv')
+    const save = document.getElementById('b-bom-csv-save')
+    const call = window.orca.host.call
+    let reply
+    let attempts = 0
+    window.orca.host.call = async () => {
+      if (++attempts === 1) return new Promise((resolve) => { reply = resolve })
+      return { status: 'saved' }
+    }
+    try {
+      // Use a small model after the large OBJ tests above.
+      const install = async (name) => {
+        window.__handler({ fileType: 'obj', content: { kind: 'text', text: `o ${name}\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n` } })
+        for (let i = 0; i < 180; i++) {
+          if (window.__h.parts[0]?.name === name) return
+          await new Promise((resolve) => requestAnimationFrame(resolve))
+        }
+        throw new Error('CSV replacement did not load')
+      }
+      await install('BeforeCsv')
+      await prepare.onclick()
+      const oldSave = save.onclick()
+      await install('AfterCsv')
+      const invalidated = save.hidden
+      await prepare.onclick()
+      const waits = !save.hidden && save.disabled
+      reply({ status: 'saved' })
+      await oldSave
+      const unchanged = !save.hidden && !save.disabled && /ready to save/.test(save.parentElement.nextElementSibling.textContent)
+      await save.onclick()
+      return invalidated && waits && unchanged && save.hidden && attempts === 2
+    } finally {
+      window.orca.host.call = call
+    }
+  })
+  check(lateCsv, 'a successful late CSV dialog cannot clear a prepared CSV for the replacement model')
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors[0] : ''}`)
 
   // ---- a long table draws only a window of its rows (the shared module, mounted in the same page with the page's own styles)
@@ -156,9 +433,12 @@ try {
   check(win.focused === 'bom-r-2' && !win.activedesc, `three arrow keys put the focus on the third row (${win.focused}), no aria-activedescendant`)
   check(errors.length === 0, `no page errors after the window test${errors.length ? ': ' + errors[0] : ''}`)
 } finally {
-  await browser.close()
-  server.kill()
-  rmSync(dir, { recursive: true, force: true })
+  try {
+    await browser?.close()
+  } finally {
+    server.kill()
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 console.log(failures ? `${failures} check(s) FAILED` : 'all checks passed')
 process.exit(failures ? 1 : 0)

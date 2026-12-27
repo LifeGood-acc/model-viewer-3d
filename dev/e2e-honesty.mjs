@@ -207,7 +207,7 @@ try {
     if ((await found()).length !== 0) check(false, `probe "${p.name}": the page was not restored`)
   }
   check(caught === ran, `${caught} of ${ran} deliberate violations were found`)
-  if (!isStep) check(!(await ev(`!!document.getElementById('pc-weight') || !!document.getElementById('pc-dens')`)), 'Model viewer: the weight card is not in the page at all')
+  if (!isStep) check(await ev(`!!document.getElementById('pc-weight') && document.getElementById('pc-dens')?.value === '' && !document.getElementById('pc-w-res')`), 'Model Viewer: no mass is estimated before choosing a density')
 } catch (e) {
   console.error(e)
   failures++

@@ -2,6 +2,8 @@
 // images as data: URIs or as separate files) into one GLB in memory, so the one loader path that already handles textures and
 // compression reads it and no URL has to be fetched (a plugin frame may not fetch data: or blob: URLs).
 
+import { budgetAdd, budgetCount, budgetMultiply, gltfGeometryBytes } from './load-budget.js'
+
 const textDecoder = new TextDecoder()
 
 /** The JSON of a GLB (the first chunk), or null when the bytes are not a GLB. */
@@ -106,14 +108,18 @@ function decodeDataUri(uri) {
 /** Packs a .gltf into a GLB. `getBytes(uri, kind)` returns the bytes of a file that is not a data: URI (a Uint8Array) or null when it
  *  is not there. A buffer that is missing is an error (`error.missing` lists the URIs); an image that is missing becomes a 1 x 1 gray
  *  picture and is listed in `missingImages`. Returns { glb: ArrayBuffer, missingImages, bytes } where `bytes` is the size of the binary data. */
-export function gltfToGlb(json, getBytes) {
+export function gltfToGlb(json, getBytes, maxBytes = 2 ** 32 - 1) {
   const doc = JSON.parse(JSON.stringify(json))
   const chunks = [] // { offset, bytes }
   let total = 0
+  const placed = new Map()
   const place = (bytes) => {
+    if (placed.has(bytes)) return placed.get(bytes)
     const offset = total
-    chunks.push({ offset, bytes })
     total = Math.ceil((offset + bytes.length) / 4) * 4
+    if (total > maxBytes) throw Object.assign(new Error('gltf_too_big'), { bytes: total })
+    chunks.push({ offset, bytes })
+    placed.set(bytes, offset)
     return offset
   }
   const missing = []
@@ -180,7 +186,7 @@ export function gltfToGlb(json, getBytes) {
   const json8 = new TextEncoder().encode(JSON.stringify(doc))
   const jsonLen = Math.ceil(json8.length / 4) * 4
   const length = 12 + 8 + jsonLen + (total ? 8 + total : 0)
-  if (length > 2 ** 32 - 1) throw Object.assign(new Error('gltf_too_big'), { bytes: length })
+  if (length > maxBytes) throw Object.assign(new Error('gltf_too_big'), { bytes: length })
   const out = new Uint8Array(length)
   const dv = new DataView(out.buffer)
   dv.setUint32(0, 0x46546c67, true)
@@ -282,19 +288,8 @@ function glbBudgetUnsafe(buf) {
     binStart = at + 8
     binLen = Math.min(dv.getUint32(at, true), u8.length - binStart)
   }
-  const acc = json.accessors || []
-  let tris = 0
-  let verts = 0
-  for (const m of json.meshes || []) {
-    for (const p of m.primitives || []) {
-      const mode = p.mode ?? 4
-      const pos = acc[p.attributes?.POSITION]
-      if (pos) verts += pos.count || 0
-      const n = p.indices != null ? acc[p.indices]?.count : pos?.count
-      if (mode === 4 && n) tris += Math.floor(n / 3)
-      else if ((mode === 5 || mode === 6) && n) tris += Math.max(0, n - 2)
-    }
-  }
+  const scene = gltfSceneBudget(json)
+  const geometryBytes = budgetAdd(gltfGeometryBytes(json), scene.instanceBytes)
   const sizeOf = (im) => {
     if (im.bufferView == null || binStart < 0) return null
     const v = (json.bufferViews || [])[im.bufferView]
@@ -309,9 +304,81 @@ function glbBudgetUnsafe(buf) {
   for (const im of json.images || []) {
     const s = sizeOf(im) || { w: 2048, h: 2048, guessed: true }
     images.push(s)
-    textureBytes += Math.round(s.w * s.h * 4 * (4 / 3))
+    textureBytes = budgetAdd(textureBytes, budgetCount(s.w * s.h * 4 * (4 / 3)))
   }
-  return { tris, verts, textureBytes, images, binBytes: binLen }
+  return { ...scene, geometryBytes, textureBytes, images, binBytes: binLen }
+}
+
+// GLTFLoader builds every scene, including ones that are not the default.
+// Bound graph expansion and instance matrices before handing it the buffers.
+export function gltfSceneBudget(json, { maxNodes = 100000, maxPlacements = 250000, maxDepth = 128 } = {}) {
+  const acc = json.accessors || []
+  const count = (index) => budgetCount(acc[index]?.count)
+  const meshes = (json.meshes || []).map((m) => {
+    let tris = 0
+    let verts = 0
+    let points = 0
+    let primitives = 0
+    for (const p of m.primitives || []) {
+      primitives++
+      const mode = p.mode ?? 4
+      const pos = count(p.attributes?.POSITION)
+      verts = budgetAdd(verts, pos)
+      const n = p.indices != null ? count(p.indices) : pos
+      if (mode === 0) points = budgetAdd(points, n)
+      if (mode === 4 && n) tris = budgetAdd(tris, Math.floor(n / 3))
+      else if ((mode === 5 || mode === 6) && n) tris = budgetAdd(tris, Math.max(0, n - 2))
+    }
+    return { tris, verts, points, primitives }
+  })
+  const nodes = json.nodes || []
+  let tris = 0
+  let verts = 0
+  let points = 0
+  let placements = 0
+  let instanceBytes = 0
+  let sceneNodes = 0
+  let tooLarge = false
+  const add = (mesh, copies) => {
+    tris = budgetAdd(tris, budgetMultiply(mesh.tris, copies))
+    verts = budgetAdd(verts, budgetMultiply(mesh.verts, copies))
+    points = budgetAdd(points, budgetMultiply(mesh.points, copies))
+    placements = budgetAdd(placements, budgetMultiply(mesh.primitives, copies))
+    if (placements > maxPlacements) tooLarge = true
+  }
+  function visit(index, depth) {
+    if (tooLarge) return
+    if (++sceneNodes > maxNodes || depth > maxDepth) {
+      tooLarge = true
+      return
+    }
+    const node = nodes[index]
+    if (!node) return
+    const mesh = meshes[node.mesh]
+    if (mesh) {
+      const attrs = node.extensions?.EXT_mesh_gpu_instancing?.attributes
+      // Include custom accessors. Use the largest declared count on malformed input.
+      const copies = attrs ? Object.values(attrs).reduce((max, index) => Math.max(max, count(index)), 0) : 1
+      add(mesh, copies)
+      if (attrs) instanceBytes = budgetAdd(instanceBytes, budgetMultiply(budgetMultiply(mesh.primitives, copies), 64))
+    }
+    for (const child of node.children || []) {
+      visit(child, depth + 1)
+      if (tooLarge) break
+    }
+  }
+  if (!json.scenes?.length && !nodes.length) {
+    for (const mesh of meshes) add(mesh, 1)
+  } else {
+    for (const scene of json.scenes || []) {
+      for (const index of scene.nodes || []) {
+        visit(index, 1)
+        if (tooLarge) break
+      }
+      if (tooLarge) break
+    }
+  }
+  return { tris, verts, points, placements, instanceBytes, sceneNodes, tooLarge }
 }
 
 /** Width and height from the start of a PNG, JPEG or KTX2 file; null for anything else. */

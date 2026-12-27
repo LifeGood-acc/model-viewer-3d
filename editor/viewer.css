@@ -34,7 +34,7 @@ body { --orca-ring: var(--on-text); }
 #stage.cmp-on .scalebar { top: var(--cmp-cube-top, 8px); bottom: auto !important; }
 .cmp[hidden] { display: none; }
 #stage.cmp-on .viewcube { top: var(--cmp-cube-top, 8px) !important; } /* under the headers and the unit note; the shared view code resets an inline top, this rule keeps it */
-.cmp { position: absolute; inset: 0; pointer-events: none; font-size: 12px; }
+.cmp { position: absolute; inset: 0; pointer-events: none; font-size: 12px; container: comparison / inline-size; }
 .cmp-heads { display: flex; }
 .cmp-head { flex: 1 1 50%; min-width: 0; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); background: color-mix(in srgb, var(--bg) 78%, transparent); }
 .cmp-head.warn { box-shadow: inset 0 -2px 0 var(--cmp-warn); }
@@ -51,8 +51,41 @@ body { --orca-ring: var(--on-text); }
 .cmp-dock > * { position: static !important; transform: none !important; max-width: 100%; box-sizing: border-box; }
 .cmp-dock > .cmp-nums { align-self: flex-start; max-height: 30vh; }
 .cmp-dock > .cmp-status, .cmp-dock > .cmp-legend { align-self: stretch; text-align: center; }
+/* On a wide stage, two expanded comparison cards share one row and leave more of each model visible. */
+@container comparison (min-width: 680px) {
+  .cmp-dock:has(#cmp-nums[open]:not([hidden])):has(#cmp-map[open]:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: center;
+  }
+  .cmp-dock:has(#cmp-nums[open]:not([hidden])):has(#cmp-map[open]:not([hidden])) > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .cmp-dock:has(#cmp-nums[open]:not([hidden])):has(#cmp-map[open]:not([hidden])) > #cmp-nums {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+  .cmp-dock:has(#cmp-nums[open]:not([hidden])):has(#cmp-map[open]:not([hidden])) > #cmp-map {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .cmp-dock:has(#cmp-nums[open]:not([hidden])):has(#cmp-map[open]:not([hidden])) > #dev-results {
+    justify-self: end;
+  }
+}
 .cmp-btools { flex-wrap: wrap; justify-content: center; }
 .cmp-btools label { display: inline-flex; gap: 4px; align-items: center; }
+.mesh-issue-host select { max-width: 100%; }
+.mesh-issue-host .edge-index { width: 5em; }
+.mesh-issue-host [hidden] { display: none; }
+#print-inspection { margin-block: 8px; }
+#print-inspection summary { cursor: pointer; }
+#print-inspection .row { margin-top: 6px; }
+#print-inspection input[type="number"], #dev-tolerance { width: 6em; }
+#print-inspection p:empty { display: none; }
 .cmp-legend { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 2px 8px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 88%, transparent); border: 1px solid var(--border); color: var(--fg); max-width: calc(100% - 16px); }
 .cmp-legend[hidden], .cmp-btools[hidden] { display: none; }
 .cmp-nums summary { cursor: pointer; }
@@ -86,6 +119,15 @@ body { --orca-ring: var(--on-text); }
   pointer-events: auto;
 }
 #tl-result > div:empty { display: none; }
-.dev-scale { height: 8px; margin-top: 6px; border-radius: 2px; }
+.dev-scale { position: relative; height: 8px; margin-top: 6px; border-radius: 2px; }
+.dev-scale[data-threshold]::after {
+  content: '';
+  position: absolute;
+  inset-block: -3px;
+  left: var(--dev-threshold);
+  width: 2px;
+  background: var(--fg);
+  box-shadow: 0 0 0 1px var(--bg);
+}
 #dev-range { justify-content: space-between; }
 .dev-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

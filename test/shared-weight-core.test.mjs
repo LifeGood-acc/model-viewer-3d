@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DENSITIES, CM_PER_UNIT, volumeCm3, weightGrams, whyNoEstimate, scaleWeight, unitFromFile, densityOf } from '../editor/shared/weight-core.js'
+import { DENSITIES, CM_PER_UNIT, volumeCm3, weightGrams, weightVolume, whyNoEstimate, scaleWeight, unitFromFile, densityOf } from '../editor/shared/weight-core.js'
 
 const near = (a, b, tol = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`)
 
@@ -28,7 +28,21 @@ test('no estimate without a basis: open mesh, unit not from the file, unknown un
   assert.equal(weightGrams({ volume: 100, unit: 'yd', mode: 'file', density: 'steel' }), null, 'a unit this does not know')
   assert.equal(weightGrams({ volume: 100, unit: 'mm', mode: 'file', density: '' }), null, 'default: no assumption')
   assert.equal(weightGrams({ volume: 100, unit: 'mm', mode: 'file', density: 'gold' }), null, 'a density that is not in the list')
+  assert.equal(weightGrams({ volume: 100, unit: 'toString', mode: 'file', density: 'steel' }), null)
+  assert.equal(weightGrams({ volume: 100, unit: 'mm', mode: 'file', density: { v: -1 } }), null)
+  assert.equal(weightGrams({ volume: Number.MAX_VALUE, unit: 'm', mode: 'file', density: 'steel' }), null)
   assert.ok(weightGrams({ volume: 100, unit: 'mm', mode: 'converted', density: 'steel' }) > 0, 'found in the file and converted by the converter: still the file\'s unit')
+})
+
+test('mass uses each already placed volume once and refuses an unreliable part in the set', () => {
+  const closed = { watertight: true, volumeReliable: true, inverted: false, degenerate: 0, volume: 7000 }
+  const other = { ...closed, volume: 2000 }
+  assert.equal(weightVolume([closed, other]), 9000)
+  near(weightGrams({ volume: weightVolume([closed, other]), unit: 'mm', mode: 'converted', density: 'steel' }), 70.65)
+  assert.equal(weightVolume([]), null)
+  for (const invalid of [{ volume: 0 }, { volume: null }, { watertight: false }, { inverted: true }, { volumeReliable: false }, { degenerate: 1 }, { degenerate: undefined }, { sourceDegenerate: true }]) {
+    assert.equal(weightVolume([closed, { ...other, ...invalid }]), null)
+  }
 })
 
 test('the reason for no estimate is named', () => {

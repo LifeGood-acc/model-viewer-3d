@@ -10,6 +10,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
   const unitB = $('dev-b-unit')
   const upB = $('dev-b-up')
   const align = $('dev-align')
+  const tolerance = $('dev-tolerance')
   const status = $('dev-status')
   const results = $('dev-results')
   const scale = results.querySelector('.dev-scale')
@@ -65,6 +66,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
   }
 
   for (const control of [unitB, upB, align]) control.onchange = () => { reset(); refresh() }
+  tolerance.oninput = () => reset()
   clear.onclick = () => reset(worker ? t('dev_cancelled') : '')
   map.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && (worker || markers.length)) {
@@ -78,6 +80,8 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
     const b = getB()
     if (!a || !b) return
     reset()
+    if (!tolerance.reportValidity()) return
+    const threshold = tolerance.valueAsNumber
     const ua = known(a.unit)
     const fromB = fileUnit(b.unit)
     const ub = fromB || unitB.value
@@ -90,7 +94,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
       status.textContent = t('dev_exploded')
       return
     }
-    const error = (key) => reset(t(['kind', 'degenerate', 'coords', 'limit', 'budget'].includes(key) ? 'dev_' + key : 'dev_failed', { verts: num.format(MAX_VERTICES), faces: num.format(MAX_FACES) }))
+    const error = (key) => reset(t(['kind', 'degenerate', 'coords', 'limit', 'budget', 'timeout'].includes(key) ? 'dev_' + key : 'dev_failed', { verts: num.format(MAX_VERTICES), faces: num.format(MAX_FACES) }))
     try {
       const ga = deviationGeometry(a.model)
       const gb = deviationGeometry(b.model)
@@ -100,7 +104,7 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
       const mode = align.value
       const w = new Worker(new URL('./deviation-worker.js', import.meta.url), { type: 'module' })
       worker = w
-      timer = setTimeout(() => error('failed'), 30000)
+      timer = setTimeout(() => error('timeout'), 30000)
       w.onmessage = ({ data }) => {
         if (worker !== w) return
         if (!data.result) return error(data.error)
@@ -113,8 +117,14 @@ export function initDeviation({ t, locale, getA, getB, leaveOverlay, confirmBUni
             markers.push(o)
           }
           scale.style.background = max ? `linear-gradient(90deg in srgb-linear, ${MAP_LOW}, ${MAP_HIGH})` : MAP_LOW
+          scale.toggleAttribute('data-threshold', max > 0 && threshold <= max)
+          scale.style.setProperty('--dev-threshold', `${max ? Math.min(1, threshold / max) * 100 : 0}%`)
+          $('dev-threshold').textContent = t('dev_threshold', { tol: num.format(threshold) })
           $('dev-range').replaceChildren(...(max ? ['0 mm', `${num.format(max)} mm`] : ['0 mm']).map((v) => Object.assign(document.createElement('span'), { textContent: v })))
-          const stats = (dir, r) => t('dev_stats', { dir, n: num.format(r.distances.length), rms: num.format(r.rms), max: num.format(r.max) })
+          const stats = (dir, r) => {
+            const over = r.distances.reduce((count, distance) => count + Number(distance > threshold), 0)
+            return t('dev_stats', { dir, n: num.format(r.distances.length), rms: num.format(r.rms), max: num.format(r.max), over: num.format(over) })
+          }
           const lines = [stats('A → B', ra), stats('B → A', rb)]
           if (mode === 'floor') lines.push(t('dev_offset', { offset: offset.map((n) => num.format(n)).join(' / ') }))
           $('dev-values').replaceChildren(...lines.map((textContent) => Object.assign(document.createElement('div'), { textContent })))

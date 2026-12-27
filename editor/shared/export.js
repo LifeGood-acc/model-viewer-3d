@@ -142,19 +142,28 @@ function concat(chunks) {
 }
 
 // A line sink that encodes in blocks, so a huge text file never becomes one giant string.
-function textSink() {
+function textSink(maxBytes = Infinity) {
   const chunks = []
   let lines = []
+  let chars = 0
+  let bytes = 0
+  function flush() {
+    if (!lines.length) return
+    const chunk = enc.encode(lines.join('\n') + '\n')
+    bytes += chunk.length
+    if (bytes > maxBytes) throw new Error('the export exceeds the output memory limit')
+    chunks.push(chunk)
+    lines = []
+    chars = 0
+  }
   return {
     push(s) {
       lines.push(s)
-      if (lines.length >= 40000) {
-        chunks.push(enc.encode(lines.join('\n') + '\n'))
-        lines = []
-      }
+      chars += s.length + 1
+      if (chars >= 256 * 1024) flush()
     },
     done() {
-      if (lines.length) chunks.push(enc.encode(lines.join('\n') + '\n'))
+      flush()
       return concat(chunks)
     }
   }
@@ -168,12 +177,17 @@ const pointParts = (parts) => parts.filter((p) => p.kind === 'points' && vertexC
 export function writeSTL(parts) {
   const ms = meshParts(parts)
   const n = ms.reduce((a, p) => a + triangleCount(p), 0)
+  const writer = stlWriter(n)
+  for (const p of ms) for (const _ of writer.append(p)) { /* drain synchronous writer */ }
+  return writer.done()
+}
+
+function stlWriter(n) {
   const out = new Uint8Array(84 + n * 50)
   const dv = new DataView(out.buffer)
   out.set(enc.encode('Binary STL, a copy written by a 3D viewer plugin'), 0)
-  dv.setUint32(80, n, true)
   let o = 84
-  for (const p of ms) {
+  function* append(p) {
     const pos = p.positions
     const idx = p.indices
     const count = triangleCount(p)
@@ -181,6 +195,8 @@ export function writeSTL(parts) {
       const a = (idx ? idx[3 * t] : 3 * t) * 3
       const b = (idx ? idx[3 * t + 1] : 3 * t + 1) * 3
       const c = (idx ? idx[3 * t + 2] : 3 * t + 2) * 3
+      if ((t & 16383) === 16383) yield
+      if (a >= pos.length || b >= pos.length || c >= pos.length) continue
       const ux = pos[b] - pos[a]
       const uy = pos[b + 1] - pos[a + 1]
       const uz = pos[b + 2] - pos[a + 2]
@@ -208,22 +224,45 @@ export function writeSTL(parts) {
       o += 50
     }
   }
-  return out
+  return {
+    append,
+    done() {
+      dv.setUint32(80, (o - 84) / 50, true)
+      return out.subarray(0, o)
+    }
+  }
 }
 
 // ---------- OBJ (text) ----------
 /** One object per part (`o name`). Colors only as the common "v x y z r g b" extension: there is no .mtl file. Points become `p` elements. */
 export function writeOBJ(parts) {
-  const sink = textSink()
-  sink.push('# OBJ, a copy written by a 3D viewer plugin')
-  const withColor = parts.some((p) => p.colors || p.color)
-  let base = 1
+  const writer = objWriter(parts.some((p) => p.colors || p.color))
   for (const part of parts) {
     const p = cleanPart(part)
-    if (!['mesh', 'points'].includes(p.kind) || vertexCount(p) === 0) continue
-    if (p.kind === 'mesh' && triangleCount(p) === 0) continue
-    sink.push(`o ${lineName(p.name)}`)
+    if (!['mesh', 'points'].includes(p.kind) || vertexCount(p) === 0 || (p.kind === 'mesh' && triangleCount(p) === 0)) continue
+    for (const _ of writer.append(p)) { /* drain synchronous writer */ }
+  }
+  return writer.done()
+}
+
+function objWriter(withColor, maxBytes) {
+  const sink = textSink(maxBytes)
+  sink.push('# OBJ, a copy written by a 3D viewer plugin')
+  let base = 1
+  function* append(p) {
     const n = vertexCount(p)
+    if (p.kind === 'mesh' && p.indices) {
+      let found = false
+      for (let t = 0; t + 2 < p.indices.length; t += 3) {
+        if (p.indices[t] < n && p.indices[t + 1] < n && p.indices[t + 2] < n) {
+          found = true
+          break
+        }
+        if ((t & 16383) === 0) yield
+      }
+      if (!found) return
+    }
+    sink.push(`o ${lineName(p.name)}`)
     const pos = p.positions
     for (let i = 0; i < n; i++) {
       let line = `v ${num(pos[3 * i])} ${num(pos[3 * i + 1])} ${num(pos[3 * i + 2])}`
@@ -232,9 +271,13 @@ export function writeOBJ(parts) {
         line += ` ${num(c[0] / 255)} ${num(c[1] / 255)} ${num(c[2] / 255)}`
       }
       sink.push(line)
+      if ((i & 16383) === 16383) yield
     }
     if (p.kind === 'points') {
-      for (let i = 0; i < n; i++) sink.push(`p ${base + i}`)
+      for (let i = 0; i < n; i++) {
+        sink.push(`p ${base + i}`)
+        if ((i & 16383) === 16383) yield
+      }
     } else {
       const idx = p.indices
       const count = triangleCount(p)
@@ -242,12 +285,20 @@ export function writeOBJ(parts) {
         const a = base + (idx ? idx[3 * t] : 3 * t)
         const b = base + (idx ? idx[3 * t + 1] : 3 * t + 1)
         const c = base + (idx ? idx[3 * t + 2] : 3 * t + 2)
-        sink.push(`f ${a} ${b} ${c}`)
+        if (a < base + n && b < base + n && c < base + n) sink.push(`f ${a} ${b} ${c}`)
+        if ((t & 16383) === 16383) yield
       }
     }
     base += n
   }
-  return sink.done()
+  return { append, done: () => sink.done() }
+}
+
+/** Incremental writers for a scene export whose counts have already been checked. */
+export function placedMeshWriter(format, { triangles, withColor, maxBytes }) {
+  if (format === 'stl') return stlWriter(triangles)
+  if (format === 'obj') return objWriter(withColor, maxBytes)
+  throw new Error('unsupported mesh export format')
 }
 
 // ---------- PLY (binary little endian) ----------

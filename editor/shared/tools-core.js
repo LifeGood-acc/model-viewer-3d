@@ -4,7 +4,7 @@
 // (tools-run.js). The meshopt encoder and simplifier are loaded only when a task needs them.
 import { writeGLB, triangleCount, vertexCount } from './export.js'
 import { compressGlb } from './glb-compress.js'
-import { analyzeMesh, decimateMesh } from './mesh-tools.js'
+import { MAX_ISSUE_EDGES, analyzeMesh, decimateMesh } from './mesh-tools.js'
 import { minDistance } from './part-info.js'
 
 /** @type {Promise<any> | null} */
@@ -123,12 +123,16 @@ export async function decimateTask({ meshes, opts }, ctl) {
 }
 
 /** task 'analyze': { meshes: [{ name, positions, indices }] } -> { results: [{ name, ...analyzeMesh }] } */
-export async function analyzeTask({ meshes }, ctl) {
+export async function analyzeTask({ meshes, issueEdges }, ctl) {
   const results = []
+  let remaining = MAX_ISSUE_EDGES
   for (let i = 0; i < meshes.length; i++) {
     if (ctl.isCancelled()) throw new Error('cancelled')
     ctl.progress(i / meshes.length, 'analyze')
-    results.push({ name: meshes[i].name, ...analyzeMesh(meshes[i].positions, meshes[i].indices) })
+    const { name, positions, indices, staticLayout } = meshes[i]
+    const stats = analyzeMesh(positions, indices, { issueLimit: issueEdges ? (staticLayout === false ? 0 : remaining) : undefined })
+    if (issueEdges) remaining -= stats.issueTypes.length
+    results.push({ name, ...stats })
   }
   return { results }
 }

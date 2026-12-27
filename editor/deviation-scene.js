@@ -4,7 +4,7 @@ import { MAX_FACES, MAX_VERTICES } from './deviation.js'
 export const MAP_LOW = '#2563eb'
 export const MAP_HIGH = '#ef4823'
 
-export function deviationGeometry(root) {
+export function deviationGeometry(root, { respectMirroring = false } = {}) {
   if (root.userData.animations?.length || root.userData.isSplat) throw new Error('kind')
   root.updateWorldMatrix(true, true)
   const inv = root.parent.matrixWorld.clone().invert()
@@ -34,6 +34,13 @@ export function deviationGeometry(root) {
     matrix.multiplyMatrices(inv, o.matrixWorld)
     for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(matrix).toArray(xyz, i * 3)
     const indices = kind === 'mesh' ? Uint32Array.from({ length: count }, (_, i) => g.index ? g.index.getX(i) : i) : null
+    if (indices && respectMirroring && matrix.determinant() < 0) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const second = indices[i + 1]
+        indices[i + 1] = indices[i + 2]
+        indices[i + 2] = second
+      }
+    }
     parts.push({ xyz, indices })
   })
   if (!kind) throw new Error('kind')

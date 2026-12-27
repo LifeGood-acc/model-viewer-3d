@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { register } from 'node:module'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { SRC, srcKind, validateRows, kvList, bigNumber, estimateBlock, card, helpButton, dimsRow } from '../editor/shared/cards.js'
+import { unitFromFile } from '../editor/shared/weight-core.js'
 
 test('the six origins are the ones the honesty check knows', () => {
   assert.deepEqual(SRC, ['file', 'derived', 'estimate', 'assumed', 'ui', 'manifest'])
@@ -27,13 +30,66 @@ test('a row needs a label, a value and an origin', () => {
   assert.doesNotThrow(() => validateRows([{ label: 'Open', value: '–', src: 'derived' }, { label: 'Zero', value: 0, src: 'file' }]))
 })
 
-test('only the STEP viewer hands the part card a weight (the 3D Model Viewer has no unit from the file, so no weight card)', () => {
+const cardStart = "\n$('parts').title = t('tip_selection')\n"
+const cardEnd = '\nlet gotDocument = false\n'
+
+function captureWeight(viewer, scope) {
+  // Both viewers initialize the card between these two statements. Run only that section and
+  // capture the object JavaScript actually passes to the card, including the effect of spreads.
+  const start = viewer.indexOf(cardStart)
+  const end = viewer.indexOf(cardEnd, start + cardStart.length)
+  assert.ok(start >= 0 && start === viewer.lastIndexOf(cardStart) && end > start, 'part card initialization section')
+  let config
+  runInNewContext(viewer.slice(start, end), Object.assign(scope, {
+    $: () => ({}), t: (key) => key, locale: 'en', toolsAdapter: {},
+    unitSource() {}, fmtLen() {}, F: { len() {} }, flash() {}, setHasModel() {},
+    partCard: null,
+    initPartCard(options) {
+      assert.equal(config, undefined, 'part card is initialized once')
+      config = options
+    }
+  }), { filename: 'viewer.js (part card initialization)', timeout: 1000 })
+  assert.equal(typeof config?.weight?.mode, 'function', 'weight.mode callback passed to the part card')
+  return () => config.weight.mode()
+}
+
+test('both viewers pass the part card a weight mode that follows the unit from the file', async () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
   const id = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8')).id
   const viewer = readFileSync(join(root, 'editor', 'viewer.js'), 'utf8')
-  const call = viewer.slice(viewer.indexOf('initPartCard({'))
-  const given = /\n\s+weight:\s*\{/.test(call.slice(0, 4000))
-  assert.equal(given, id === 'step-viewer-3d', `${id}: weight passed to the part card = ${given}`)
+  if (id === 'step-viewer-3d') {
+    const scope = { unitInfo: { short: 'mm' } }
+    const mode = captureWeight(viewer, scope)
+    for (const [importMode, eligible] of [['file', true], ['converted', true], ['default', false], ['tool', false]]) {
+      scope.unitInfo = { short: 'mm', mode: importMode }
+      const actual = mode()
+      assert.equal(actual, importMode, `STEP forwards the ${importMode} import mode`)
+      assert.equal(unitFromFile(actual), eligible, `STEP weight eligibility for ${importMode}`)
+    }
+  } else {
+    assert.equal(id, 'model-viewer-3d')
+    const vendor = new URL('../editor/vendor/three.module.js', import.meta.url).href
+    register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) { if (s === 'three') return { url: ${JSON.stringify(vendor)}, shortCircuit: true }; return next(s, c) }`))
+    const { UNIT_METERS } = await import('../editor/shared/tools-scene.js')
+    const scope = { UNIT_METERS, unit: { short: 'mm', assumed: true } }
+    const mode = captureWeight(viewer, scope)
+    for (const [short, assumed, expected] of [['mm', false, 'file'], ['m', false, 'file'], ['mm', true, 'default'], ['unknown', false, 'default'], ['constructor', false, 'default']]) {
+      scope.unit = { short, assumed }
+      assert.equal(mode(), expected, `Model Viewer weight mode for ${short} (assumed: ${assumed})`)
+    }
+  }
+})
+
+test('the weight check sees the last spread and ignores a callback in a comment', () => {
+  const viewer = (options) => `${cardStart}partCard = initPartCard({\n${options}\n})${cardEnd}`
+  const correct = "  weight: { mode: () => !unit.assumed && Object.hasOwn(UNIT_METERS, unit.short) ? 'file' : 'default' },"
+  const assertBlocked = (source) => {
+    const mode = captureWeight(source, { UNIT_METERS: { mm: 1e-3 }, unit: { short: 'mm', assumed: true } })
+    assert.equal(mode(), 'default', 'an assumed unit cannot enable weight')
+  }
+  assertBlocked(viewer(correct))
+  assert.throws(() => assertBlocked(viewer(`${correct}\n  ...{ weight: { mode: () => 'file' } }`)), /an assumed unit cannot enable weight/)
+  assert.throws(() => assertBlocked(viewer(`  /*\n${correct}\n  */`)), /weight\.mode callback passed to the part card/)
 })
 
 // ----- the builders, with a pretend document -----

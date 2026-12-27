@@ -26,6 +26,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     plate = box(120, 50, 6, (60, 25, 3))
     write_3mf(out / 'plate-mm.3mf', [('Plate', plate, '#9AA3AD')])
+    raised = box(8, 8, 2, (20, 4, 6))
+    base = box(8, 8, 2, (4, 4, 1))
+    vertices, faces = box(8, 8, 2, (40, 4, 1))
+    defect = (vertices, [*faces, faces[0]])
+    write_3mf(out / 'print-findings.3mf', [
+        ('Base', base, '#9AA3AD'), ('Raised', raised, '#9AA3AD'), ('Extra face', defect, '#9AA3AD'),
+    ])
     write_ply(out / 'plate-mesh.ply', *plate)
     # Two coplanar patches, separated enough that the nearest surface stays on the same patch.
     patches = [(x, y, 0) for start, end in [(0, 50), (70, 120)] for x, y in [(start, 0), (end, 0), (end, 50), (start, 50)]]

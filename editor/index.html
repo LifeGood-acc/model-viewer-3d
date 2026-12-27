@@ -76,6 +76,9 @@
           <label class="row"><span data-i18n="dev_align">Alignment</span>
             <select id="dev-align"><option value="origin" data-i18n="cmp_align_origin">Same origin</option><option value="floor" data-i18n="cmp_align_floor">Floor and middle</option></select>
           </label>
+          <label class="row wrap"><span data-i18n="dev_tolerance">Tolerance (mm)</span>
+            <input id="dev-tolerance" type="number" step="any" min="0.001" value="0.001" required>
+          </label>
           <div class="row wrap">
             <button id="dev-run" data-i18n="dev_run">Confirm and measure</button>
             <button id="dev-clear" hidden data-i18n="dev_clear">Hide map</button>
@@ -86,6 +89,7 @@
         <div id="dev-results" hidden>
           <div class="dev-scale"></div>
           <div class="row" id="dev-range"></div>
+          <div id="dev-threshold"></div>
           <div id="dev-values"></div>
         </div>
         <div id="cmp-status" class="cmp-status" role="status" hidden></div>
@@ -100,6 +104,9 @@
             </select></label>
           <label><span data-i18n="cmp_b_opacity">B opacity</span> <input id="cmp-opacity" type="range" min="5" max="100" value="100"></label>
           <label data-i18n-title="cmp_overlay_tip"><input id="cmp-overlay" type="checkbox"> <span data-i18n="cmp_overlay">Overlay</span></label>
+          <label><input id="cmp-physical" type="checkbox"> <span data-i18n="cmp_physical">Match physical scale</span></label>
+          <label id="cmp-unit-a-row" hidden><span data-i18n="cmp_unit_a">Unit for A</span> <select id="cmp-unit-a"></select></label>
+          <label id="cmp-unit-b-row" hidden><span data-i18n="cmp_unit_b">Unit for B</span> <select id="cmp-unit-b"></select></label>
           <span id="cmp-ov-opts" hidden>
             <select id="cmp-align" data-i18n-title="cmp_align_tip"><option value="origin" data-i18n="cmp_align_origin">Same origin</option><option value="floor" data-i18n="cmp_align_floor">Floor and middle</option></select>
             <select id="cmp-sticks"><option value="b" data-i18n="cmp_sticks_b">Show what B adds</option><option value="a" data-i18n="cmp_sticks_a">Show what A has beyond B</option></select>

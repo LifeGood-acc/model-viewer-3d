@@ -2,6 +2,7 @@
 // months later. Same file in both plugins (test/shared-dev-guards.test.mjs); reads ../dev next to it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,8 +53,8 @@ test('the guard above finds the real mistake of round 4 (a test that cannot fail
 test('check-all.sh runs every e2e file of the plugin (a new e2e file that nobody runs is a test that does not exist)', (t) => {
   const script = join(dev, '..', '..', '_shared', 'check-all.sh')
   if (!existsSync(script)) return t.skip('no check-all.sh next to the plugin (a copy outside the work tree)')
-  const loop = /for e in ([a-z ]+); do/.exec(readFileSync(script, 'utf8'))
-  assert.ok(loop, 'the loop of check-all.sh was not found')
-  const run = new Set(loop[1].split(' '))
-  for (const f of files) assert.ok(run.has(f.replace(/^e2e-|\.mjs$/g, '')), `${f} is not in the loop of _shared/check-all.sh`)
+  const { id } = JSON.parse(readFileSync(join(dev, '..', 'orca-plugin.json'), 'utf8'))
+  const schedule = execFileSync('sh', [script, '--list-e2e', id], { encoding: 'utf8' }).trim().split(/\s+/)
+  const scheduledFiles = schedule.map((e) => `e2e-${e}.mjs`)
+  assert.deepEqual(scheduledFiles.sort(), files.slice().sort(), `${id}: check-all.sh must schedule every dev script exactly once`)
 })
