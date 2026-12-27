@@ -86,6 +86,7 @@ Auf der Startseite ein Modell aus Finder oder einem beliebigen Ordner hineinzieh
 Der Vergleich stellt Modell **B** neben **A**. Die Datei für B wählen oder auf die rechte Hälfte ziehen. Links wird A ersetzt. Die Kopfzeilen nennen Datei, Typ und Maße in der verfügbaren Einheit. Standardmäßig steht B in seiner gespeicherten Größe auf As Boden und Mitte.
 
 - **Maßstabsgetreu vergleichen** verwendet As Einheit für Kameras, Schnitt, Maßstabsleiste und Zahlenvergleich. Fehlende Einheiten lassen sich in der Vergleichsleiste bestätigen. 100 mm und 0,1 m erscheinen damit gleich groß. Die Einstellung gilt für die Vergleichsansicht.
+- **Abweichungskarte** vergleicht Modelle mit bestätigten Einheiten und zeigt Abstände für A → B und B → A auf derselben Farbskala in Millimetern. Für jede Richtung zählt sie die Stichpunkte über der eingestellten Toleranz. Der [Leitfaden](docs/deviation-test.md) erklärt die Karte und die 3D-Druckprüfung.
 
 - **Kameras** sind standardmäßig gekoppelt: Drehen, Verschieben oder Zoomen einer Ansicht bewegt die andere. Kopplung deaktivieren, um getrennt zu navigieren; beim erneuten Aktivieren übernimmt B A's Ansicht. Eine Ansichtsvorgabe oder alles anzeigen passt beide Modelle ein und wirkt auf beide.
 - **Zahlen: A und B** zeigt Dreiecke und Teile sowie bei gemeinsamer bestätigter Einheit Maße und Volumen. Mit *Maßstabsgetreu vergleichen* rechnet die Tabelle Längen und Volumen in As Einheit um. Fehlende Werte fallen weg. Das Volumen setzt ein geschlossenes Netz voraus.
@@ -209,6 +210,8 @@ Das Menü *Studio* (Taste `L` schaltet es ein und aus) macht die Ansicht zum kle
 Tastenkürzel werden beim Tippen im Teilefilter ignoriert. Schnittebene und Messung nutzen die dateieigenen Achsen.
 
 ## Installation
+
+Siehe die [Versionshinweise zu 0.42.0](docs/releases/0.42.0.md).
 
 Veröffentlichte Versionen sind die Git-Tags `v<version>` von [https://github.com/LifeGood-acc/model-viewer-3d](https://github.com/LifeGood-acc/model-viewer-3d). Orcas Community-Plugin-Verzeichnis listet öffentliche Repositories mit dem Thema `orca-plugin` (Community-Plugins werden nicht vom Orca-Team geprüft). Einen Checkout direkt ausprobieren: `orca plugin dev load <folder>`.
 
